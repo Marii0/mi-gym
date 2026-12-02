@@ -489,3 +489,15 @@ button.num.ro.vacio { color: var(--tenue); }
 /* "Listo" propio sobre el teclado del iPhone (sin las flechitas de la barra de Apple). */
 #listo { display: none; position: absolute; right: 14px; bottom: 10px; z-index: 30; min-height: 40px; padding: 8px 20px; border: 0; border-radius: 999px; background: var(--acento); color: var(--sobre-acento); font-size: 1rem; font-weight: 700; box-shadow: 0 6px 20px rgba(0, 0, 0, .5); }
 #app.teclado #listo { display: block; }
+
+/* ---------- Varias rutinas ---------- */
+.rut-cab { justify-content: flex-start; gap: 10px; }
+.rut-cab .crece { flex: 1; min-width: 0; }
+.rut-cab h1 { font-size: 1.45rem; }
+.rut-cab .redondo svg circle { fill: currentColor; stroke: none; }
+.fila.rut { padding: 16px 14px; margin-bottom: 10px; border: 0; border-radius: 22px; background: var(--panel); }
+.fila.rut.uso { box-shadow: inset 0 0 0 1.5px rgba(181, 242, 61, .55); }
+.fila.rut .cuerpo b { font-size: 1.12rem; }
+.en-uso { flex: none; padding: 4px 11px; border-radius: 999px; background: rgba(181, 242, 61, .16); color: var(--acento); font-size: .78rem; font-weight: 600; }
+.campo-t { margin: 14px 2px 6px; color: var(--tenue); font-size: .86rem; }
+.chips.envuelve { flex-wrap: wrap; overflow: visible; padding-bottom: 0; }
