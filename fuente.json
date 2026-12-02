@@ -17,11 +17,11 @@
       "screenshots": [],
       "versions": [
         {
-          "version": "1.5.0",
-          "date": "2026-11-26",
-          "localizedDescription": "Descanso en la isla dinámica y en la pantalla de bloqueo con dibujo y botones; suena aunque el iPhone esté en silencio, con 3, 2, 1. Números editables solo desde Editar, cancelar entrenamiento, línea de avance por ejercicio, cambiar un ejercicio solo por hoy, exportar e importar la rutina como texto.",
+          "version": "1.6.0",
+          "date": "2026-12-02",
+          "localizedDescription": "Varias rutinas, una por objetivo: se manejan en la pestaña Rutina y cada una guarda su propio progreso. Hoy queda en el centro del menú.",
           "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/ios/MiGym.ipa",
-          "size": 9843579,
+          "size": 9846096,
           "minOSVersion": "14.0"
         }
       ],
