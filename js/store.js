@@ -9,6 +9,9 @@
       v: 1,
       profile: null,                                   // { nombre, encuesta, plan, updatedAt }
       routine: null,                                   // { updatedAt, dias: { 1..7: { nombre, items[] } } }  1 = lunes
+      // Varias rutinas (una por objetivo). "routine" y "profile.encuesta/plan" son siempre los de la rutina en uso;
+      // las demás esperan guardadas dentro de su renglón de la lista.
+      rutinas: { updatedAt: 0, actual: '', base: '', lista: [] },   // lista: [{ id, nombre, objetivo, creada, guardada?: { routine, encuesta, plan } }]
       custom: { updatedAt: 0, items: [], cambios: {} },// ejercicios propios y cambios a los del catálogo
       logs: {},                                        // 'AAAA-MM-DD': { fecha, nombre, min, items[], updatedAt, borrado? }
       settings: { updatedAt: 0, sonido: true, enSilencio: false, cuenta: true, pantalla: true, unidad: 'lb', autoDescanso: true, tarjeta: true },
@@ -29,6 +32,7 @@
         state = Object.assign(base, d);
         state.settings = Object.assign(vacio().settings, d.settings || {});
         state.custom = Object.assign(vacio().custom, d.custom || {});
+        state.rutinas = Object.assign(vacio().rutinas, d.rutinas || {});
         state.sync = Object.assign(vacio().sync, d.sync || {});
         state.timer = Object.assign(vacio().timer, d.timer || {});
         if (state.active && !state.active.hechos) state.active = null;   // formato anterior
@@ -49,6 +53,7 @@
     if (seccion === 'profile' && state.profile) state.profile.updatedAt = ahora;
     else if (seccion === 'routine' && state.routine) state.routine.updatedAt = ahora;
     else if (seccion === 'custom') state.custom.updatedAt = ahora;
+    else if (seccion === 'rutinas') state.rutinas.updatedAt = ahora;
     else if (seccion === 'settings') state.settings.updatedAt = ahora;
     state.sync.pendiente = true;
     guardar();
@@ -59,7 +64,7 @@
 
   // Lo que se sube a Drive (sin el entrenamiento en curso ni datos de conexión).
   function paquete() {
-    return { v: 1, guardado: Date.now(), profile: state.profile, routine: state.routine, custom: state.custom, settings: state.settings, logs: state.logs };
+    return { v: 1, guardado: Date.now(), profile: state.profile, routine: state.routine, rutinas: state.rutinas, custom: state.custom, settings: state.settings, logs: state.logs };
   }
 
   // Combina la copia local con la de Drive: de cada sección gana la más reciente,
@@ -67,7 +72,7 @@
   function combinar(remoto) {
     if (!remoto) return false;
     let cambio = false;
-    ['profile', 'routine', 'custom', 'settings'].forEach(k => {
+    ['profile', 'routine', 'rutinas', 'custom', 'settings'].forEach(k => {
       const l = state[k], r = remoto[k];
       if (r && (!l || (r.updatedAt || 0) > (l.updatedAt || 0))) { state[k] = k === 'settings' ? Object.assign(vacio().settings, r) : r; cambio = true; }
     });
@@ -106,9 +111,14 @@
     return r;
   }
 
-  // Última vez que se hizo un ejercicio (para sugerir peso y repeticiones).
+  // ¿Ese entrenamiento es de la rutina en uso? Los de antes de que hubiera varias rutinas son de la primera ("base").
+  function deRutina(reg) {
+    const r = state.rutinas;
+    return !r || !r.lista.length || (reg.rid || r.base) === r.actual;
+  }
+  // Última vez que se hizo un ejercicio con la rutina en uso (para sugerir peso y repeticiones).
   function ultimo(exId, antesDe) {
-    const fechas = Object.keys(state.logs).filter(f => !state.logs[f].borrado && (!antesDe || f < antesDe)).sort().reverse();
+    const fechas = Object.keys(state.logs).filter(f => !state.logs[f].borrado && deRutina(state.logs[f]) && (!antesDe || f < antesDe)).sort().reverse();
     for (let i = 0; i < fechas.length; i++) {
       const it = (state.logs[fechas[i]].items || []).find(x => x.ex === exId);
       if (it && it.sets && it.sets.length) return { fecha: fechas[i], sets: it.sets, u: it.u || state.logs[fechas[i]].u };
@@ -117,7 +127,7 @@
   }
   // Todas las veces que se hizo un ejercicio, de la más reciente a la más antigua.
   function historial(exId) {
-    return Object.keys(state.logs).filter(f => !state.logs[f].borrado).sort().reverse().map(f => {
+    return Object.keys(state.logs).filter(f => !state.logs[f].borrado && deRutina(state.logs[f])).sort().reverse().map(f => {
       const it = (state.logs[f].items || []).find(x => x.ex === exId);
       return it && it.sets && it.sets.length ? { fecha: f, sets: it.sets, u: it.u || state.logs[f].u } : null;
     }).filter(Boolean);
@@ -126,6 +136,6 @@
   G.Store = {
     get state() { return state; },
     cargar, guardar, tocar, alCambiar, paquete, combinar, borrarTodo,
-    hoy, fechaISO, diaSemana, ejercicio, todos, fotos, ultimo, historial
+    hoy, fechaISO, diaSemana, ejercicio, todos, fotos, ultimo, historial, deRutina
   };
 })();
