@@ -17,11 +17,11 @@
       "screenshots": [],
       "versions": [
         {
-          "version": "1.9.0",
+          "version": "1.10.0",
           "date": "2026-12-06",
-          "localizedDescription": "Continúa el entrenamiento del día donde lo dejaste. Las rutinas se seleccionan y la flecha abre Hoy. Selectores que se deslizan, barra de abajo translúcida, bloques que se cierran y transición al editar.",
+          "localizedDescription": "Registra días pasados en su fecha y corrige las series de un día guardado. Fecha de inicio de la rutina y días que faltaron en el calendario. Mueve un solo bloque, palomita con color por bloque y tiempos en horas y minutos.",
           "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/ios/MiGym.ipa",
-          "size": 8727732,
+          "size": 8730911,
           "minOSVersion": "14.0"
         }
       ],
