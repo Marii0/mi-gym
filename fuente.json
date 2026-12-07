@@ -17,11 +17,11 @@
       "screenshots": [],
       "versions": [
         {
-          "version": "1.7.0",
+          "version": "1.7.1",
           "date": "2026-12-06",
           "localizedDescription": "Nombre e icono nuevos. La semana ahora vive en Hoy: los días se rellenan al completarlos. Calendario con cumplimiento del mes y más datos. Mapa de músculos trabajados en Progreso.",
           "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/ios/MiGym.ipa",
-          "size": 8719862,
+          "size": 8719845,
           "minOSVersion": "14.0"
         }
       ],
