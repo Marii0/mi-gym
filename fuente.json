@@ -1,12 +1,12 @@
 {
-  "name": "Mi Gym",
+  "name": "My Gym",
   "identifier": "io.github.marii0.migym.fuente",
   "subtitle": "La app de gym de Mario y Andrea",
   "iconURL": "https://raw.githubusercontent.com/Marii0/mi-gym/main/icons/icon-512.png",
   "tintColor": "#84B03C",
   "apps": [
     {
-      "name": "Mi Gym",
+      "name": "My Gym",
       "bundleIdentifier": "io.github.marii0.migym",
       "developerName": "Mario",
       "subtitle": "Rutina, descansos y calendario",
@@ -17,11 +17,11 @@
       "screenshots": [],
       "versions": [
         {
-          "version": "1.6.0",
-          "date": "2026-12-02",
-          "localizedDescription": "Varias rutinas, una por objetivo: se manejan en la pestaña Rutina y cada una guarda su propio progreso. Hoy queda en el centro del menú.",
+          "version": "1.7.0",
+          "date": "2026-12-06",
+          "localizedDescription": "Nombre e icono nuevos. La semana ahora vive en Hoy: los días se rellenan al completarlos. Calendario con cumplimiento del mes y más datos. Mapa de músculos trabajados en Progreso.",
           "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/ios/MiGym.ipa",
-          "size": 9846096,
+          "size": 8719862,
           "minOSVersion": "14.0"
         }
       ],
