@@ -69,6 +69,19 @@
   }
   // Cambios en la misma pantalla (entrar a editar, abrir un bloque): la pantalla se transforma en vez de parpadear.
   function suave(fn) { if (document.startViewTransition && !quieto) document.startViewTransition(fn); else fn(); }
+  // Segunda hoja, encima de la que ya está abierta: la de atrás se queda en su lugar, un poco más lejos.
+  function abrir2(html) {
+    let c = $('#hoja2');
+    if (c) { const h = c.firstElementChild, y = h.scrollTop; h.innerHTML = html; h.scrollTop = y; return; }
+    c = document.createElement('div'); c.id = 'hoja2';
+    c.innerHTML = '<div class="hoja" role="dialog" aria-modal="true">' + html + '</div>';
+    hoja.parentNode.appendChild(c); hoja.classList.add('atras');
+  }
+  function cerrar2() {
+    const c = $('#hoja2'); hoja.classList.remove('atras');
+    if (!c) return;
+    c.removeAttribute('id'); c.classList.add('hoja2', 'sale'); setTimeout(() => c.remove(), quieto ? 0 : 240);
+  }
   // Con ui.misma la hoja abierta cambia su contenido sin volver a subir desde abajo.
   function abrir(html) {
     const h = hoja.firstElementChild;
@@ -76,7 +89,7 @@
     else { hoja.innerHTML = '<div class="hoja" role="dialog" aria-modal="true">' + html + '</div>'; hoja.hidden = false; deslizarSegs(hoja.firstElementChild, {}); }
     ui.misma = false;
   }
-  function cerrar() { hoja.hidden = true; hoja.innerHTML = ''; ui.pick = null; ui.regEd = null; ui.alConfirmar = null; if (ui.ia && !ui.ia.cargando) ui.ia = null; }
+  function cerrar() { const c2 = $('#hoja2'); if (c2) c2.remove(); hoja.classList.remove('atras'); hoja.hidden = true; hoja.innerHTML = ''; ui.pick = null; ui.regEd = null; ui.alConfirmar = null; if (ui.ia && !ui.ia.cargando) ui.ia = null; }
   function cabHoja(titulo, sub) {
     return '<div class="hoja-cab"><div><h2>' + esc(titulo) + '</h2>' + (sub ? '<p class="tenue chico">' + esc(sub) + '</p>' : '') + '</div><button class="cerrar" data-a="cerrar" aria-label="Cerrar">✕</button></div>';
   }
@@ -121,6 +134,7 @@
     const y = vista.scrollTop, segs = conservar ? medirSegs(vista) : {}, p = pantalla();
     if (!conservar && /^(der|izq|arr|aba)$/.test(anim || '')) fantasma(anim, y);
     cab.innerHTML = p.cab || ''; cab.hidden = !p.cab;
+    vista.style.paddingTop = p.cab ? (cab.offsetHeight + 4) + 'px' : '';
     vista.innerHTML = p.html;
     pie.innerHTML = p.pie || ''; pie.hidden = !p.pie;
     tabs.hidden = !p.tabs;
@@ -533,7 +547,7 @@
     const m = ui.mov, ocupado = m.a && dias[m.a].items.length > 0, que = m.blq || o.nombre, n = m.blq ? o.items.filter(it => it.b === m.blq).length : o.items.length;
     const seg = (a, v, t, act, off) => '<button data-a="' + a + '" data-v="' + esc(v) + '" aria-pressed="' + (act === v) + '"' + (off ? ' disabled' : '') + '>' + esc(t) + '</button>';
     abrir(cabHoja('Mover ' + que, DIAS[d - 1] + ', ' + n + (n === 1 ? ' ejercicio' : ' ejercicios')) +
-      (bl.length > 1 ? '<p class="campo-t" style="margin-top:0">¿Qué mueves?</p><div class="seg ancho">' + seg('mov-blq', '', 'Todo el día', m.blq) + bl.map(b => seg('mov-blq', b.nombre, b.nombre, m.blq)).join('') + '</div>' : '') +
+      (bl.length > 1 ? '<p class="campo-t" style="margin-top:0">¿Qué mueves?</p><div class="dias-opc una">' + [['', 'Todo el día']].concat(bl.map(b => [b.nombre, b.nombre])).map(x => '<button data-a="mov-blq" data-v="' + esc(x[0]) + '" aria-pressed="' + (m.blq === x[0]) + '"><b>' + esc(x[1]) + '</b></button>').join('') + '</div>' : '') +
       '<p class="campo-t"' + (bl.length > 1 ? '' : ' style="margin-top:0"') + '>¿A qué día?</p><div class="dias-opc">' + DIAS.map((n, i) => i + 1 === d ? '' : '<button data-a="mov-a" data-v="' + (i + 1) + '" aria-pressed="' + (m.a === i + 1) + '"><b>' + n + '</b><span>' + esc(dias[i + 1].items.length ? dias[i + 1].nombre : 'Descanso') + '</span></button>').join('') + '</div>' +
       // Este renglón siempre está, para que la hoja no brinque al elegir un día libre u ocupado.
       '<p class="campo-t">' + (ocupado ? 'Ese día ya tiene ' + esc(dias[m.a].nombre) : m.a ? 'Ese día está libre' : 'Si ese día ya tiene entrenamiento') + '</p><div class="seg ancho' + (ocupado ? '' : ' apagado') + '">' + seg('mov-modo', 'juntar', 'Juntar los dos', m.blq ? 'juntar' : m.modo, !ocupado) + seg('mov-modo', 'cambiar', 'Intercambiarlos', m.blq ? 'juntar' : m.modo, !ocupado || !!m.blq) + '</div>' +
@@ -1031,12 +1045,12 @@
       // Si ese día hubo ejercicios de dos rutinas, cada una va en su propio recuadro.
       h += grupos.map(g => {
         const ru = lista.find(x => x.id === g.id);
-        const conCab = lista.length > 1 || grupos.length > 1, cerrado = conCab && ui.regCerr && ui.regCerr[g.id];
-        if (cerrado) return '<button class="grp-cab" data-a="reg-grp" data-v="' + f + '" data-id="' + esc(g.id) + '" aria-expanded="false"><span>Rutina ' + esc(ru ? ru.nombre : 'eliminada') + ' · ' + g.ks.length + (g.ks.length === 1 ? ' ejercicio' : ' ejercicios') + '</span><i class="chev">›</i></button>';
-        return (conCab ? '<button class="grp-cab abierto" data-a="reg-grp" data-v="' + f + '" data-id="' + esc(g.id) + '" aria-expanded="true"><span>Rutina ' + esc(ru ? ru.nombre : 'eliminada') + '</span><i class="chev">›</i></button>' : '') + '<div class="tarjeta lista-ej reg">' + g.ks.map(k => {
+        const conCab = lista.length > 1 || grupos.length > 1, cerrado = !!(conCab && ui.regCerr && ui.regCerr[g.id]);
+        return (conCab ? '<button class="grp-cab' + (cerrado ? '' : ' abierto') + '" data-a="reg-grp" data-id="' + esc(g.id) + '" aria-expanded="' + !cerrado + '"><span>Rutina ' + esc(ru ? ru.nombre : 'eliminada') + ' · ' + g.ks.length + (g.ks.length === 1 ? ' ejercicio' : ' ejercicios') + '</span><i class="chev">›</i></button>' : '') +
+          '<div class="pleg' + (cerrado ? ' cerrado' : '') + '"><div class="pleg-in"><div class="tarjeta lista-ej reg">' + g.ks.map(k => {
           const it = r.items[k], e = S.ejercicio(it.ex), n = (it.sets || []).length, q = it.plan || n, pct = q ? Math.min(100, Math.round(100 * n / q)) : 0;
           return '<button class="fila" data-a="reg-ej" data-v="' + f + '" data-k="' + k + '">' + miniFoto(e) + '<span class="cuerpo"><b>' + esc(it.nombre || e.nombre) + '</b><span>' + esc(loHecho(it, r)) + '</span></span>' + anillo(pct, pct < 25 ? 'r' : pct < 75 ? 'a' : 'v', true) + '</button>';
-        }).join('') + '</div>';
+        }).join('') + '</div></div></div>';
       }).join('') + (r.items && r.items.length ? '<p class="tenue chico" style="margin-top:10px">Toca un ejercicio para marcar sus series o corregir los números.</p>' : '<p class="tenue">Este día está marcado, pero sin ejercicios.</p>') +
         '<div class="pila" style="margin-top:16px"><button class="btn" data-a="cal-agregar" data-v="' + f + '">Agregar un ejercicio que hice</button><button class="btn peligro" data-a="cal-borrar" data-v="' + f + '">Marcar como no entrenado</button></div>';
     } else if (f > S.hoy()) {
@@ -1060,7 +1074,7 @@
       ui.regEd = { f, k, filas: Array.from({ length: n }, (_, i) => { const g = sets[i], b = base ? base.series[Math.min(i, base.series.length - 1)] : null, ult = sets[sets.length - 1]; return { on: !!g, reps: g ? g.reps : b ? b.reps : ult ? ult.reps : '', kg: g ? g.kg : b ? b.peso || '' : ult ? ult.kg : '' }; }) };
     }
     const fl = ui.regEd.filas, hechas = fl.filter(x => x.on).length;
-    abrir(cabHoja(it.nombre || e.nombre, hechas + ' de ' + fl.length + ' series hechas').replace('data-a="cerrar" aria-label="Cerrar">✕', 'data-a="reg-volver" aria-label="Volver al día">✕') +
+    abrir2(cabHoja(it.nombre || e.nombre, hechas + ' de ' + fl.length + ' series hechas').replace('data-a="cerrar" aria-label="Cerrar">✕', 'data-a="reg-volver" aria-label="Volver al día">✕') +
       '<div class="reg-ed"><div class="reg-cab"><span></span><span>Repeticiones</span><span>Peso (' + u + ')</span></div>' + fl.map((x, i) =>
         '<div class="reg-fila"><button class="circ' + (x.on ? ' ok' : '') + '" data-a="re-on" data-v="' + i + '" aria-pressed="' + x.on + '" aria-label="Serie ' + (i + 1) + (x.on ? ', hecha' : ', sin hacer') + '">' + (i + 1) + '</button>' +
         '<input data-c="re-reps" data-v="' + i + '" inputmode="numeric" maxlength="8" value="' + esc(x.reps || '') + '" placeholder="–" aria-label="Repeticiones de la serie ' + (i + 1) + '">' +
@@ -1072,7 +1086,7 @@
     if (quitar) r.items.splice(x.k, 1);
     else { it.sets = x.filas.filter(y => y.on).map(y => ({ kg: String(y.kg || '').trim().replace(',', '.'), reps: String(y.reps || '').trim(), tipo: 'n' })); it.plan = x.filas.length; }
     const t = totalesReg(r.items); r.plan = t.plan; r.hechas = t.hechas; r.updatedAt = Date.now();
-    S.tocar('logs'); ui.regEd = null; render(true); ui.misma = true; hojaFecha(x.f);
+    S.tocar('logs'); ui.regEd = null; cerrar2(); render(true); ui.misma = true; hojaFecha(x.f);
   }
 
   // ---------- Ajustes ----------
@@ -1099,7 +1113,7 @@
         '<section class="grupo"><h2>Pantalla</h2>' + interruptor('pantalla', 'Mantener la pantalla encendida al entrenar', D.nativo ? 'Si bloqueas el iPhone, el aviso llega como notificación con sonido' : 'Con el iPhone bloqueado el pitido no puede sonar') +
           (D.nativo ? interruptor('tarjeta', 'Mostrar el descanso en la pantalla de bloqueo', 'Aparece debajo de lo que estés escuchando y se quita sola al terminar. Necesita iOS 16.2 o más nuevo') : '') + '</section>' +
         '<section class="grupo"><h2>Uso sin internet</h2><p id="aj-fotos">Revisando dibujos guardados…</p>' + (D.nativo ? '' : '<div style="margin-top:12px"><button class="btn" data-a="aj-fotos">Descargar todos los dibujos</button></div>') + '</section>' +
-        '<section class="grupo"><h2>Créditos</h2><p>Dibujos de los ejercicios: Everkinetic (everkinetic.com), licencia CC BY-SA 4.0, adaptados a fondo oscuro. Los de cardio son propios de esta app.</p></section>' +
+        '<p class="creditos">Dibujos: Everkinetic (everkinetic.com), CC BY-SA 4.0, adaptados.</p>' +
         '<section class="grupo"><h2>Tus datos</h2><div class="pila"><button class="btn" data-a="aj-texto">Exportar mi rutina como texto</button><button class="btn" data-a="aj-importar">Importar una rutina de texto</button><button class="btn" data-a="aj-exportar">Descargar una copia completa</button><button class="btn peligro" data-a="aj-borrar">Borrar todo de este teléfono</button></div></section></div>',
       tabs: true
     };
@@ -1270,11 +1284,15 @@
       if (d.items.length && d.items[d.items.length - 1].b) it.b = d.items[d.items.length - 1].b;
       d.items.push(it); S.tocar('routine'); render(true); ui.misma = true; hojaFecha(f); toast(e.nombre + ' queda en tu rutina');
     },
-    'reg-ej'(el) { ui.regEd = null; ui.misma = true; hojaRegEj(el.dataset.v, +el.dataset.k); },
-    'reg-volver'() { const f = ui.regEd && ui.regEd.f; ui.regEd = null; if (f) { ui.misma = true; hojaFecha(f); } else cerrar(); },
-    'reg-grp'(el) { ui.regCerr = ui.regCerr || {}; ui.regCerr[el.dataset.id] = !ui.regCerr[el.dataset.id]; ui.misma = true; hojaFecha(el.dataset.v); },
-    're-on'(el) { const x = ui.regEd.filas[+el.dataset.v]; x.on = !x.on; ui.misma = true; hojaRegEj(ui.regEd.f, ui.regEd.k); toque(x.on ? 'fuerte' : 'suave'); },
-    're-todas'() { const fl = ui.regEd.filas, todas = fl.every(x => x.on); fl.forEach(x => { x.on = !todas; }); ui.misma = true; hojaRegEj(ui.regEd.f, ui.regEd.k); },
+    'reg-ej'(el) { ui.regEd = null; hojaRegEj(el.dataset.v, +el.dataset.k); },
+    'reg-volver'() { ui.regEd = null; cerrar2(); },
+    'reg-grp'(el) {
+      // Se pliega en su lugar, sin volver a dibujar la hoja, para que el cambio de alto sea suave.
+      ui.regCerr = ui.regCerr || {}; const c = ui.regCerr[el.dataset.id] = !ui.regCerr[el.dataset.id];
+      el.classList.toggle('abierto', !c); el.setAttribute('aria-expanded', !c); el.nextElementSibling.classList.toggle('cerrado', c); toque('sel');
+    },
+    're-on'(el) { const x = ui.regEd.filas[+el.dataset.v]; x.on = !x.on; hojaRegEj(ui.regEd.f, ui.regEd.k); toque(x.on ? 'fuerte' : 'suave'); },
+    're-todas'() { const fl = ui.regEd.filas, todas = fl.every(x => x.on); fl.forEach(x => { x.on = !todas; }); hojaRegEj(ui.regEd.f, ui.regEd.k); },
     're-ok'() { guardarRegEj(false); toast('Guardado'); },
     're-quitar'() { guardarRegEj(true); },
     'cal-agregar'(el) { const f = el.dataset.v; hojaPick('agregar'); ui.pick = { modo: 'log', fecha: f }; },
@@ -1639,7 +1657,8 @@
     // El toque que suelta una pulsación larga no cuenta como otro toque.
     if (largo && largo.listo) { const reciente = !largo.suelta || Date.now() - largo.suelta < 450; largo = null; if (reciente) return; }
     const menu = $('#menu'); if (menu) menu.remove();
-    if (ev.target === hoja) { if (ui.regEd) acciones['reg-volver'](); else cerrar(); return; }
+    if (ev.target.id === 'hoja2') { acciones['reg-volver'](); return; }
+    if (ev.target === hoja) { cerrar(); return; }
     const el = ev.target.closest('[data-a]');
     if (!el || el.disabled) return;
     const f = acciones[el.dataset.a];
