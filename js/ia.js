@@ -103,7 +103,7 @@
     return 'Catálogo (id | nombre | zona | equipo | nivel 1-3 | tipo | evitar si hay molestia en):\n' + catalogo() +
       '\n\nDatos de la persona:\n' + (o.usarPerfil ? perfil(o.encuesta) : 'No quiso compartir sus datos.') +
       (o.alcance === 'dia' ? '\n\nArma solo el día ' + o.dia + ' (' + G.Gen.DIAS[o.dia - 1] + ').' : '') +
-      (o.actual ? '\n\nRutina actual (por si la quiere modificar):\n' + o.actual : '') +
+      (o.actual ? '\n\nRutina actual (' + (o.alcance === 'dia' ? 'arma ese día con lo que le falta a la semana para su objetivo, sin repetir los músculos principales del día anterior ni del siguiente' : 'por si la quiere modificar') + '):\n' + o.actual : '') +
       '\n\nLo que pide: ' + (o.pedido || 'Arma la mejor rutina para mí.');
   }
   function rutinaComoTexto(rutina) {

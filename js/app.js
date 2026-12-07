@@ -71,10 +71,10 @@
     if (!s.profile || !s.routine) return vBienvenida();
     if (ui.ej) return vEjercicio();
     asegurarRutinas();
-    return ({ hoy: ui.dia ? vDia : vHoy, rutina: vRutinas, cal: vCalendario, prog: vProgreso, ajustes: vAjustes })[ui.tab]();
+    return ({ hoy: vHoy, rutina: vRutinas, cal: vCalendario, prog: vProgreso, ajustes: vAjustes })[ui.tab]();
   }
   // Al cambiar de pantalla, el contenido entra con un movimiento corto: 'der', 'izq', 'arr', 'aba' o 'fade'.
-  const ANIMS = ['a-der', 'a-izq', 'a-arr', 'a-aba', 'a-fade', 'a-tder', 'a-tizq', 'a-cab'];
+  const ANIMS = ['a-der', 'a-izq', 'a-arr', 'a-aba', 'a-fade', 'a-tder', 'a-tizq', 'a-cab', 'a-lento'];
   const quieto = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   function animar(el, tipo) { ANIMS.forEach(c => el.classList.remove(c)); void el.offsetWidth; el.classList.add('a-' + tipo); }
   // Copia de la pantalla que se va: se queda un instante debajo de la nueva para que el cambio no sea un corte.
@@ -207,7 +207,7 @@
       '<label class="campo" style="margin-top:0"><span>Nombre</span><input id="rn-nombre" maxlength="30" value="' + esc(e.nombre) + '"></label>' +
       '<p class="campo-t">Objetivo</p><div class="chips envuelve">' + Object.keys(OBJ_N).map(k => '<button class="chip" data-a="rn-obj" data-v="' + k + '" aria-pressed="' + (k === e.objetivo) + '">' + OBJ_N[k] + '</button>').join('') + '</div>' +
       '<p class="tenue chico" style="margin-top:10px">El objetivo decide las series y repeticiones que se ponen al agregar o reemplazar ejercicios.</p>' +
-      '<div class="pila" style="margin-top:14px"><button class="btn primario" data-a="rn-guardar">Guardar</button>' + (varias ? '<button class="quitar-ej" style="margin-top:0" data-a="rn-eliminar">Eliminar esta rutina</button>' : '') + '</div>');
+      '<div class="pila" style="margin-top:14px"><button class="btn primario" data-a="rn-guardar">Guardar</button>' + (varias ? '<button class="btn peligro" data-a="rn-eliminar">Eliminar esta rutina</button>' : '') + '</div>');
   }
 
   function rutinaVacia() {
@@ -313,22 +313,32 @@
   function terminar() {
     const s = st(), a = s.active;
     if (!a) return;
-    const items = []; let seg = 0;
+    const items = []; let seg = 0, n = 0;
     Object.keys(s.routine.dias).forEach(d => s.routine.dias[d].items.forEach(it => {
-      const h = a.hechos[it.uid] || [], sets = it.series.filter((x, i) => h[i]).map(x => ({ kg: x.peso || '', reps: x.reps || '', tipo: x.tipo }));
-      if (sets.length) items.push({ ex: it.ex, nombre: S.ejercicio(it.ex).nombre, u: uni(it), sets });
+      const h = a.hechos[it.uid] || [], sets = it.series.filter((x, i) => h[i]).map(x => ({ kg: x.peso || '', reps: x.reps || '', tipo: x.tipo })), delDia = +d === +a.dia;
+      // Los ejercicios del día se guardan aunque no se hayan hecho, para saber qué tanto se completó.
+      if (sets.length || delDia) items.push({ uid: it.uid, ex: it.ex, nombre: S.ejercicio(it.ex).nombre, u: uni(it), plan: delDia ? it.series.length : sets.length, sets });
+      n += sets.length;
       // Minutos: solo cuentan los ejercicios con todas sus series hechas (tiempo estimado, con descansos).
       if (sets.length && sets.length >= it.series.length) seg += Gen.minutosItem(it) * 60;
     }));
     pararTimer(true); A.pantalla(false);
     regresarTemporales(a);
     s.active = null;
-    if (!items.length) { S.guardar(); render(); toast('No marcaste ninguna serie'); return; }
-    const min = Math.round(seg / 60), prev = registro(a.fecha);
-    s.logs[a.fecha] = { fecha: a.fecha, rid: s.rutinas.actual, nombre: a.nombre, u: unidad(), min: (prev ? prev.min || 0 : 0) + min, items: (prev ? prev.items || [] : []).concat(items), updatedAt: Date.now() };
+    if (!n) { S.guardar(); render(); toast('No marcaste ninguna serie'); return; }
+    const min = Math.round(seg / 60), prev = registro(a.fecha), juntos = (prev ? prev.items || [] : []).map(x => Object.assign({}, x));
+    // Si ya había algo guardado ese día, lo nuevo se suma al mismo ejercicio en vez de repetirlo.
+    items.forEach(x => {
+      const o = juntos.find(y => y.uid ? y.uid === x.uid : y.ex === x.ex);
+      if (!o) { juntos.push(x); return; }
+      if (!o.plan) o.plan = Math.max((o.sets || []).length, x.plan);
+      o.sets = (o.sets || []).concat(x.sets); o.uid = o.uid || x.uid;
+    });
+    const tot = totalesReg(juntos);
+    s.logs[a.fecha] = { fecha: a.fecha, rid: s.rutinas.actual, nombre: a.nombre, u: unidad(), min: (prev ? prev.min || 0 : 0) + min, items: juntos, plan: tot.plan, hechas: tot.hechas, updatedAt: Date.now() };
     S.tocar('logs'); ui.ej = null; ui.tab = 'hoy'; ui.verDia = null; render();
-    const n = items.reduce((t, it) => t + it.sets.length, 0);
-    abrir(cabHoja('Entrenamiento guardado') + '<div class="resumen"><div><b>' + n + '</b><span>series</span></div><div><b>' + min + '</b><span>minutos</span></div><div><b>' + items.length + '</b><span>ejercicios</span></div></div><p class="tenue">Ya quedó marcado en tu calendario.</p><div style="margin-top:18px"><button class="btn primario" data-a="cerrar">Listo</button></div>');
+    const av = avanceReg(s.logs[a.fecha]), hechos = items.filter(x => x.sets.length).length;
+    abrir(cabHoja('Entrenamiento guardado') + '<div class="resumen"><div><b>' + n + '</b><span>series</span></div><div><b>' + min + '</b><span>minutos</span></div><div><b>' + hechos + '</b><span>' + (hechos === 1 ? 'ejercicio' : 'ejercicios') + '</span></div></div><p class="tenue">Completaste el ' + av.pct + '% del día: ' + av.hechas + ' de ' + av.plan + ' series. Ya quedó marcado en tu calendario.</p><div style="margin-top:18px"><button class="btn primario" data-a="cerrar">Listo</button></div>');
     sincronizar(false);
   }
 
@@ -414,25 +424,116 @@
     return '<button class="fila-in" data-a="' + accion + '" data-v="' + i + '">' + miniFoto(e) + '<span class="cuerpo"><b>' + esc(e.nombre) + '</b><span>' + esc(resumenItem(it)) + '</span></span>' +
 '</button>' + (n && accion === 'ej-abrir' ? '<i class="avance-l ' + (n >= it.series.length ? 'v' : n / it.series.length <= 0.25 ? 'r' : 'a') + '" aria-label="' + n + ' de ' + it.series.length + ' series"></i>' : '');
   }
+  // ---------- Hoy: la semana, bloques y mover días ----------
+  const DESCANSO = () => ({ nombre: 'Descanso', items: [] });
+  // Qué tanto se hizo de un entrenamiento guardado: series hechas contra las planeadas. Los de antes no traen el dato y cuentan como completos.
+  function avanceReg(r) {
+    if (!r || !r.plan) return { pct: 100, nivel: 'v', sabe: false };
+    const pct = Math.min(100, Math.round(100 * (r.hechas || 0) / r.plan));
+    return { pct, nivel: pct < 25 ? 'r' : pct < 75 ? 'a' : 'v', hechas: r.hechas || 0, plan: r.plan, sabe: true };
+  }
+  function totalesReg(items) {
+    let plan = 0, hechas = 0;
+    items.forEach(it => { const n = (it.sets || []).length, p = it.plan || n; plan += p; hechas += Math.min(n, p); });
+    return { plan, hechas };
+  }
+  // Un día puede traer dos entrenamientos juntos: cada ejercicio dice de cuál es en "b".
+  function bloques(items) {
+    const l = [], idx = {};
+    items.forEach((it, i) => { const k = it.b || ''; if (!(k in idx)) { idx[k] = l.length; l.push({ nombre: k, is: [] }); } l[idx[k]].is.push(i); });
+    return l;
+  }
+  function hechasDe(items, is) { let n = 0, t = 0; is.forEach(i => { const it = items[i]; t += it.series.length; it.series.forEach((x, k) => { if (hecho(it.uid, k)) n++; }); }); return { n, t }; }
+  // Cambios "solo esta semana": se guarda cómo estaban los días y el lunes siguiente regresan solos.
+  function guardarSemana(ds) {
+    const r = st().routine, dom = fechaDeSemana(7);
+    if (!r.temp || r.temp.hasta !== dom) r.temp = { hasta: dom, dias: {} };
+    ds.forEach(d => { if (!r.temp.dias[d]) r.temp.dias[d] = JSON.parse(JSON.stringify(r.dias[d])); });
+  }
+  function regresarSemana() {
+    const r = st().routine; if (!r || !r.temp) return;
+    const ahora = {};
+    Object.keys(r.dias).forEach(d => r.dias[d].items.forEach(it => { ahora[it.uid] = it; }));
+    Object.keys(r.temp.dias).forEach(d => {
+      const o = r.temp.dias[d];
+      // Cada ejercicio vuelve a su día, pero con las series y pesos que tenga ahora.
+      o.items = o.items.map(it => { const n = ahora[it.uid]; if (!n) return it; const c = Object.assign({}, n); if (it.b) c.b = it.b; else delete c.b; return c; });
+      r.dias[d] = o;
+    });
+    delete r.temp; S.tocar('routine');
+  }
+  function vencerSemana() { const r = st().routine; if (r && r.temp && S.hoy() > r.temp.hasta && !st().active) regresarSemana(); }
+  function moverDia(de, a, modo, alcance) {
+    const s = st(), r = s.routine, dias = r.dias;
+    if (s.active) { toast('Termina o cancela el entrenamiento antes de mover días'); return false; }
+    if (alcance === 'semana') guardarSemana([de, a]); else delete r.temp;
+    const O = dias[de], D = dias[a];
+    if (!D.items.length) { dias[a] = O; dias[de] = DESCANSO(); }
+    else if (modo === 'cambiar') { dias[a] = O; dias[de] = D; }
+    else {
+      D.items.forEach(it => { if (!it.b) it.b = D.nombre; }); O.items.forEach(it => { if (!it.b) it.b = O.nombre; });
+      dias[a] = { nombre: D.nombre + ' + ' + O.nombre, items: D.items.concat(O.items) }; dias[de] = DESCANSO();
+    }
+    S.tocar('routine'); return true;
+  }
+  function hojaMover(d) {
+    const dias = st().routine.dias, o = dias[d];
+    if (!ui.mov || ui.mov.de !== d) ui.mov = { de: d, a: 0, modo: 'juntar', alcance: 'semana' };
+    const m = ui.mov, ocupado = m.a && dias[m.a].items.length > 0;
+    const seg = (a, v, t, act) => '<button data-a="' + a + '" data-v="' + v + '" aria-pressed="' + (act === v) + '">' + t + '</button>';
+    abrir(cabHoja('Mover ' + o.nombre, DIAS[d - 1] + ', ' + o.items.length + (o.items.length === 1 ? ' ejercicio' : ' ejercicios')) +
+      '<p class="campo-t" style="margin-top:0">¿A qué día?</p><div class="dias-opc">' + DIAS.map((n, i) => i + 1 === d ? '' : '<button data-a="mov-a" data-v="' + (i + 1) + '" aria-pressed="' + (m.a === i + 1) + '"><b>' + n + '</b><span>' + esc(dias[i + 1].items.length ? dias[i + 1].nombre : 'Descanso') + '</span></button>').join('') + '</div>' +
+      (ocupado ? '<p class="campo-t">Ese día ya tiene ' + esc(dias[m.a].nombre) + '</p><div class="seg ancho">' + seg('mov-modo', 'juntar', 'Juntar los dos', m.modo) + seg('mov-modo', 'cambiar', 'Intercambiarlos', m.modo) + '</div>' : '') +
+      '<p class="campo-t">¿Por cuánto tiempo?</p><div class="seg ancho">' + seg('mov-alc', 'semana', 'Solo esta semana', m.alcance) + seg('mov-alc', 'siempre', 'Todas las semanas', m.alcance) + '</div>' +
+      '<p class="tenue chico" style="margin-top:10px">' + (m.alcance === 'semana' ? 'El lunes tu rutina vuelve a como estaba.' : st().routine.temp ? 'Esta semana ya tiene cambios: la semana se queda como esté ahora, todas las semanas.' : 'El cambio se queda en tu rutina.') + '</p>' +
+      '<div style="margin-top:16px"><button class="btn primario" data-a="mov-ok"' + (m.a ? '' : ' disabled') + '>Mover</button></div>');
+  }
+  function hojaDiaVacio(d) {
+    const hay = Object.keys(st().routine.dias).some(k => st().routine.dias[k].items.length);
+    abrir(cabHoja(DIAS[d - 1] + ' está libre', 'Ármalo tú o pídeselo a la IA') +
+      '<div class="pila"><button class="btn primario" data-a="vacio-yo" data-v="' + d + '">Agregar ejercicios</button><button class="btn" data-a="vacio-ia" data-v="' + d + '">' + ESTRELLA.replace('<svg', '<svg class="ico-btn"') + 'Armarlo con IA</button></div>' +
+      (hay ? '<p class="tenue chico" style="margin-top:12px">Para traer aquí el entrenamiento de otro día, deja presionado ese día y elige a dónde moverlo.</p>' : ''));
+  }
+  const ASA = '<button class="asa" data-arr="ej" aria-label="Mantén y arrastra para cambiar el orden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14M5 12h14M5 16h14"/></svg></button>';
   function vHoy() {
-    const s = st(), hoyN = S.diaSemana(), ver = ui.verDia || hoyN, dia = s.routine.dias[ver], a = s.active;
-    const fecha = new Date().toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' }) + (s.rutinas.lista.length > 1 ? ' · ' + rutinaEnUso().nombre : '');
+    vencerSemana();
+    const s = st(), hoyN = S.diaSemana(), ed = !!ui.dia, ver = ui.dia || ui.verDia || hoyN, dia = s.routine.dias[ver], a = s.active, items = dia.items;
     let h = '<div class="semana">' + LETRAS.map((l, i) => {
       const d = i + 1, f = fechaDeSemana(d), listo = registro(f), plan = s.routine.dias[d].items.length > 0;
-      return '<button data-a="hoy-dia" data-v="' + d + '" class="' + (d === ver ? 'sel ' : '') + (d === hoyN ? 'hoy ' : '') + (listo ? 'hecho' : plan ? 'toca' : '') + '" aria-label="' + DIAS[i] + (listo ? ', entrenado' : plan ? ', toca entrenar' : ', descanso') + '"><span>' + l + '</span><b>' + (+f.slice(8)) + '</b><i></i></button>';
+      return '<button data-a="hoy-dia" data-v="' + d + '" class="' + (d === ver ? 'sel ' : '') + (d === hoyN ? 'hoy ' : '') + (listo ? 'hecho ' + avanceReg(listo).nivel : plan ? 'toca' : '') + '" aria-label="' + DIAS[i] + (listo ? ', entrenado al ' + avanceReg(listo).pct + ' por ciento' : plan ? ', toca entrenar' : ', descanso') + '"><span>' + l + '</span><b>' + (+f.slice(8)) + '</b><i></i></button>';
     }).join('') + '</div>';
-    if (dia.items.length) {
-      h += '<div class="lista-cab"><div><h2>Ejercicios</h2><p class="tenue chico">' + dia.items.length + ' ejercicios, unos ' + Gen.minutosDia(dia.items) + ' min' + (a ? ', ' + avance() + ' series hechas' : '') + '</p></div>' +
+    if (ed) {
+      // Editar sin salir de Hoy: el nombre se escribe arriba y los ejercicios se ordenan con las rayitas.
+      h += items.length ? '<p class="tenue chico" style="margin:0 2px 8px">Toca un ejercicio para cambiar sus series; arrastra las rayitas para ordenarlos.</p><div class="tarjeta lista-ej">' + items.map((it, i) => '<div class="fila" data-fila="' + i + '">' + filaItem(it, 'ej-abrir-ed', i) + ASA + '</div>').join('') + '</div>'
+        : '<p class="vacio">Este día es de descanso. Agrega un ejercicio para convertirlo en día de entrenamiento.</p>';
+      return {
+        cab: '<div class="cab-fila"><input class="titulo-ed" data-c="dia-nombre" maxlength="50" value="' + esc(items.length ? dia.nombre : '') + '" placeholder="' + (items.length ? 'Nombre del día' : 'Descanso') + '" aria-label="Nombre de este día"' + (items.length ? '' : ' disabled') + '><button class="pildora" data-a="rut-volver">Listo</button></div>',
+        html: h, pie: '<button class="btn primario" data-a="it-agregar">Agregar ejercicio</button>', tabs: true
+      };
+    }
+    if (s.routine.temp) h += '<p class="aviso-sem">Semana cambiada: el lunes vuelve a tu rutina normal. <button class="liga" data-a="sem-deshacer">Deshacer</button></p>';
+    if (items.length) {
+      const bl = bloques(items), reg = registro(fechaDeSemana(ver)), av = reg ? avanceReg(reg) : null;
+      h += '<div class="lista-cab"><div><h2>Ejercicios</h2><p class="tenue chico">' + items.length + ' ejercicios, unos ' + Gen.minutosDia(items) + ' min' + (a ? ', ' + avance() + ' series hechas' : '') + '</p></div>' +
         (a ? '<span class="dos-pild"><button class="pildora gris" data-a="ent-cancelar">Cancelar</button><button class="pildora parar" data-a="ent-terminar">Terminar</button></span>' : '<button class="pildora" data-a="ent-empezar" data-v="' + ver + '">Iniciar</button>') + '</div>';
-      h += '<div class="tarjeta lista-ej">' + dia.items.map((it, i) => '<div class="fila">' + filaItem(it, 'ej-abrir', i) + '</div>').join('') + '</div>';
-      if (ver === hoyN && registro(S.hoy()) && !a) h += '<p class="tenue chico" style="margin-top:12px">Ya registraste un entrenamiento hoy.</p>';
+      if (bl.length > 1) {
+        // Dos entrenamientos en el día: un bloque abierto a la vez; al completar uno se abre el siguiente.
+        const completo = k => { const x = hechasDe(items, bl[k].is); return x.n >= x.t; }, mio = ui.blq && ui.blq.dia === ver && bl[ui.blq.k] ? ui.blq.k : -1;
+        let ab = mio >= 0 && !completo(mio) ? mio : bl.findIndex((b, k) => !completo(k));
+        if (ab < 0) ab = mio >= 0 ? mio : 0;
+        h += bl.map((b, k) => {
+          const x = hechasDe(items, b.is), sub = b.is.map(i => items[i]), fin = x.n >= x.t;
+          return '<div class="tarjeta bloque' + (k === ab ? ' abierto' : '') + (fin ? ' listo' : '') + '"><button class="blq-cab" data-a="blq" data-v="' + k + '" aria-expanded="' + (k === ab) + '"><span class="blq-n">' + (fin ? '✓' : k + 1) + '</span><span class="cuerpo"><b>' + esc(b.nombre || 'Otros ejercicios') + '</b><span>' + sub.length + (sub.length === 1 ? ' ejercicio' : ' ejercicios') + ', unos ' + Gen.minutosDia(sub) + ' min' + (a && x.n ? ' · ' + x.n + ' de ' + x.t + ' series' : '') + '</span></span><span class="chev">›</span></button>' +
+            (k === ab ? '<div class="lista-ej">' + b.is.map(i => '<div class="fila">' + filaItem(items[i], 'ej-abrir', i) + '</div>').join('') + '</div>' : '') + '</div>';
+        }).join('');
+      } else h += '<div class="tarjeta lista-ej">' + items.map((it, i) => '<div class="fila">' + filaItem(it, 'ej-abrir', i) + '</div>').join('') + '</div>';
+      if (av && !a) h += '<p class="tenue chico" style="margin-top:12px">' + (av.sabe ? 'Registrado: ' + av.hechas + ' de ' + av.plan + ' series, el ' + av.pct + '%.' : 'Este día ya está registrado.') + '</p>';
     } else {
-      h += '<p class="vacio">' + (ver === hoyN ? 'Hoy toca descansar. El descanso también es parte del plan.' : 'Día de descanso.') + ' Toca otro día de la semana para verlo o adelantarlo.</p>' +
-        (a ? '<button class="btn" data-a="ent-terminar">Terminar el entrenamiento en curso</button>' : '<button class="btn" data-a="hoy-editar" data-v="' + ver + '">Agregar ejercicios a este día</button>');
+      h += '<p class="vacio">' + (ver === hoyN ? 'Hoy toca descansar. El descanso también es parte del plan.' : 'Día de descanso.') + '</p>' +
+        (a ? '<button class="btn" data-a="ent-terminar">Terminar el entrenamiento en curso</button>' : '<div class="pila"><button class="btn" data-a="vacio-yo" data-v="' + ver + '">Agregar ejercicios</button><button class="btn" data-a="vacio-ia" data-v="' + ver + '">' + ESTRELLA.replace('<svg', '<svg class="ico-btn"') + 'Armarlo con IA</button></div>');
     }
     return {
-      cab: '<div class="cab-fila"><div><p class="fecha">' + (ver === hoyN ? esc(fecha.charAt(0).toUpperCase() + fecha.slice(1)) : DIAS[ver - 1]) + '</p><h1>' + esc(dia.items.length ? dia.nombre : 'Descanso') + '</h1></div>' +
-        '<button class="pildora gris" data-a="hoy-editar" data-v="' + ver + '">Editar</button></div>',
+      cab: '<div class="cab-fila"><h1>' + esc(items.length ? dia.nombre : 'Descanso') + '</h1><button class="redondo" data-a="hoy-menu" data-v="' + ver + '" aria-label="Opciones de este día"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button></div>',
       html: h + '<p class="estado-sync">' + estadoSync() + '</p>', tabs: true
     };
   }
@@ -527,20 +628,6 @@
   }
 
   // ---------- Rutina ----------
-  function vDia() {
-    const d = st().routine.dias[ui.dia];
-    let h = '<label class="campo" style="margin-top:0"><span>Nombre de la sesión</span><input data-c="dia-nombre" maxlength="50" value="' + esc(d.items.length ? d.nombre : '') + '" placeholder="Descanso"></label>';
-    if (d.items.length) {
-      h += '<p class="tenue chico" style="margin:12px 0 6px">' + d.items.length + ' ejercicios, unos ' + Gen.minutosDia(d.items) + ' min. Toca uno para cambiar sus series; arrastra las rayitas para ordenarlos.</p><div class="tarjeta lista-ej">' +
-        d.items.map((it, i) => '<div class="fila" data-fila="' + i + '">' + filaItem(it, 'ej-abrir-ed', i) + '<button class="asa" data-arr="ej" aria-label="Mantén y arrastra para cambiar el orden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14M5 12h14M5 16h14"/></svg></button>' + '</div>').join('') + '</div>';
-    } else h += '<p class="vacio">Este día es de descanso. Agrega un ejercicio para convertirlo en día de entrenamiento.</p>';
-    h += '<div class="pila" style="margin-top:16px"><button class="btn" data-a="rut-cambiar">Intercambiar con otro día</button>' + (d.items.length ? '<button class="btn peligro" data-a="rut-descanso">Dejar como día de descanso</button>' : '') + '</div>';
-    return {
-      cab: '<button class="liga volver" data-a="rut-volver">‹ Volver</button><div class="cab-fila"><h1>' + DIAS[ui.dia - 1] + '</h1>' + botonIA('dia') + '</div>',
-      html: h, pie: '<button class="btn primario" data-a="it-agregar">Agregar ejercicio</button>', tabs: true
-    };
-  }
-
   // ---------- Rutina con IA ----------
   const IA = G.IA;
   const ESTRELLA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c.6 4.9 3.1 7.4 8 8-4.9.6-7.4 3.1-8 8-.6-4.9-3.1-7.4-8-8 4.9-.6 7.4-3.1 8-8z"/><path class="chica" d="M19 15.5c.25 2 1.25 3 3.25 3.25-2 .25-3 1.25-3.25 3.25-.25-2-1.25-3-3.25-3.25 2-.25 3-1.25 3.25-3.25z"/></svg>';
@@ -556,6 +643,11 @@
       '<label class="campo"><span>Clave</span><input id="ia-clave" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Pega aquí tu clave" value="' + esc(c.claves[p] || '') + '"></label>' +
       '<div class="pila" style="margin-top:18px"><button class="btn primario" data-a="ia-guardar">Guardar y cargar modelos</button>' +
       (c.claves[p] ? '<button class="btn peligro" data-a="ia-borrar-clave">Borrar la clave</button>' : '') + '</div>');
+  }
+  // Si todavía no hay clave de IA, primero se abre la hoja para ponerla.
+  function abrirIA(alcance, dia) {
+    ui.ia = { alcance, dia, diaBase: alcance === 'dia' ? dia : 0, pedido: '', usarPerfil: true, actual: false };
+    if (IA.listo()) hojaIA(); else hojaIAConfig();
   }
   function hojaIA() {
     const x = ui.ia, c = IA.config(), p = c.proveedor, mods = c.modelos[p] || [], enc = st().profile && st().profile.encuesta;
@@ -574,6 +666,7 @@
       return;
     }
     abrir(cabHoja(x.alcance === 'dia' ? 'Armar el ' + DIAS[x.dia - 1].toLowerCase() + ' con IA' : 'Armar tu semana con IA', 'La IA elige solo entre los ejercicios de la app') +
+      (x.diaBase ? '<div class="seg ancho"><button data-a="ia-alc" data-v="dia" aria-pressed="' + (x.alcance === 'dia') + '">Solo el ' + DIAS[x.diaBase - 1].toLowerCase() + '</button><button data-a="ia-alc" data-v="semana" aria-pressed="' + (x.alcance !== 'dia') + '">Toda la semana</button></div><p class="tenue chico" style="margin:8px 0 14px">' + (x.alcance === 'dia' ? 'La IA ve tu semana y arma este día con lo que le falta. Si para tu objetivo conviene repartir mejor los demás días, elige Toda la semana.' : 'La IA parte de tu rutina actual y ajusta los días que haga falta.') + '</p>' : '') +
       '<label class="campo" style="margin-top:0"><span>¿Qué quieres?</span><textarea id="ia-pedido" maxlength="600" placeholder="Por ejemplo: quiero ganar músculo pero también trotar 2 días; me duele un poco el hombro derecho; tengo 70 minutos.">' + esc(x.pedido || '') + '</textarea></label>' +
       (enc && !enc.manual ? '<label class="interruptor"><span>Usar mis datos de la encuesta<small>Objetivo, nivel, días, tiempo, equipo, molestias, edad y medidas</small></span><input type="checkbox" id="ia-perfil"' + (x.usarPerfil !== false ? ' checked' : '') + '></label>' : '') +
       '<label class="interruptor"><span>Partir de mi rutina actual<small>Para pedir cambios en lugar de una rutina nueva</small></span><input type="checkbox" id="ia-actual"' + (x.actual ? ' checked' : '') + '></label>' +
@@ -631,6 +724,7 @@
     ui.pick = { modo };
   }
   function ponerEjercicio(id) {
+    if (ui.pick && ui.pick.modo === 'log') { const f = ui.pick.fecha; ui.pick = null; agregarAlRegistro(f, id); render(true); hojaFecha(f); toast('Agregado a ese día'); return; }
     const nDia = ui.ej ? ui.ej.dia : ui.dia, d = st().routine.dias[nDia], e = S.ejercicio(id), pick = ui.pick || { modo: 'agregar' };
     if (pick.modo === 'cambiar' && ui.ej) {
       // El ejercicio nuevo llega con sus series y repeticiones según el objetivo; el peso lo pones tú.
@@ -661,6 +755,7 @@
       if (!d.items.length && (!d.nombre || d.nombre === 'Descanso')) d.nombre = 'Entrenamiento';
       const it = Gen.nuevoItem(e, st().profile.encuesta, d.items.length);
       if (e.tipo === 'k') { it.series = [{ reps: '15 min', peso: '', tipo: 'n' }]; it.rest = 0; it.nota = ''; }
+      if (d.items.length && d.items[d.items.length - 1].b) it.b = d.items[d.items.length - 1].b;
       d.items.push(it);
     }
     S.tocar('routine'); cerrar(); render(true);
@@ -778,7 +873,9 @@
       seguidas = previa && masDias(previa, 7) === k ? seguidas + 1 : 1; previa = k;
       if (seguidas > mejor) mejor = seguidas;
     });
-    return { mes: fechas.filter(f => f.slice(0, 7) === pref).length, racha, mejor, total: fechas.length, primera: fechas.sort()[0] || '' };
+    // El cumplimiento cuenta desde que existe la rutina en la app (o desde el primer entrenamiento, si no hay fecha).
+    const creadas = st().rutinas.lista.map(x => x.creada).filter(Boolean);
+    return { mes: fechas.filter(f => f.slice(0, 7) === pref).length, racha, mejor, total: fechas.length, primera: creadas.length ? S.fechaISO(new Date(Math.min(...creadas))) : fechas.sort()[0] || '' };
   }
   // Números de un mes para el calendario: de todas las rutinas juntas.
   function resumenMes(y, m, primera) {
@@ -786,7 +883,8 @@
     let ent = 0, min = 0, nSeries = 0, vol = 0, plan = 0;
     for (let d = 1; d <= ult; d++) {
       const dia = new Date(y, m, d), f = S.fechaISO(dia), r = registro(f);
-      if (primera && f >= primera && f <= hoyISO && (r || st().routine.dias[S.diaSemana(dia)].items.length)) plan++;
+      // Tocaba: un día pasado con entrenamiento en la rutina. Hoy solo cuenta cuando ya se entrenó.
+      if (r || (primera && f >= primera && f < hoyISO && st().routine.dias[S.diaSemana(dia)].items.length)) plan++;
       if (!r) continue;
       ent++; min += r.min || 0;
       (r.items || []).forEach(it => (it.sets || []).forEach(x => {
@@ -820,7 +918,7 @@
     for (let i = 0; i < hueco; i++) celdas += '<span class="dia fuera"></span>';
     for (let d = 1; d <= total; d++) {
       const f = S.fechaISO(new Date(m.y, m.m, d)), plan = f >= hoyISO && st().routine.dias[S.diaSemana(new Date(m.y, m.m, d))].items.length > 0;
-      celdas += '<button class="dia ' + (registro(f) ? 'hecho ' : '') + (plan ? 'toca ' : '') + (f === hoyISO ? 'es-hoy ' : '') + (f > hoyISO ? 'futuro' : '') + '" data-a="cal-dia" data-v="' + f + '">' + d + '<i></i></button>';
+      celdas += '<button class="dia ' + (registro(f) ? 'hecho ' + avanceReg(registro(f)).nivel + ' ' : '') + (plan ? 'toca ' : '') + (f === hoyISO ? 'es-hoy ' : '') + (f > hoyISO ? 'futuro' : '') + '" data-a="cal-dia" data-v="' + f + '">' + d + '<i></i></button>';
     }
     return {
       cab: '<div class="cab-fila"><h1>Calendario</h1><button class="info chica" data-a="cal-info" aria-label="Cómo leer el calendario">i</button></div>',
@@ -830,18 +928,53 @@
       tabs: true
     };
   }
+  function anillo(pct, nivel, chico) {
+    const C = 2 * Math.PI * 25;
+    return '<svg class="anillo ' + nivel + (chico ? ' chico' : '') + '" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="25"/>' + (pct ? '<circle class="a" cx="32" cy="32" r="25" stroke-dasharray="' + (C * pct / 100).toFixed(1) + ' ' + C.toFixed(1) + '" transform="rotate(-90 32 32)"/>' : '') + '<text x="32" y="38" text-anchor="middle">' + (chico && pct >= 100 ? '✓' : pct + (chico ? '' : '%')) + '</text></svg>';
+  }
+  // "4 series de 8 rep con 60 lb", "1 de 4 series de 8 rep" o, si cambiaron, la lista de cada serie.
+  function loHecho(it, r) {
+    const sets = it.sets || [], n = sets.length, plan = it.plan || n, u = it.u || r.u || 'kg';
+    if (!n) return 'No lo hiciste';
+    const igual = sets.every(x => (x.reps || '') === (sets[0].reps || '') && (x.kg || '') === (sets[0].kg || ''));
+    const rep = x => !x.reps ? '' : P.soloNumero(x.reps) ? x.reps + ' rep' : x.reps;
+    const cuantas = n < plan ? n + ' de ' + plan + ' series' : n + (n === 1 ? ' serie' : ' series');
+    if (igual) return cuantas + (rep(sets[0]) ? ' de ' + rep(sets[0]) : '') + (sets[0].kg ? ' con ' + sets[0].kg + ' ' + u : '');
+    return cuantas + ': ' + sets.map(x => (x.kg ? x.kg + ' ' + u + ' × ' : '') + (x.reps || '✓')).join(', ');
+  }
+  function registrarDia(f, d) {
+    const s = st(), dia = s.routine.dias[d];
+    const items = dia.items.map(it => ({ uid: it.uid, ex: it.ex, nombre: S.ejercicio(it.ex).nombre, u: uni(it), plan: it.series.length, sets: it.series.map(x => ({ kg: x.peso || '', reps: x.reps || '', tipo: x.tipo })) })), t = totalesReg(items);
+    s.logs[f] = { fecha: f, rid: s.rutinas.actual, nombre: dia.items.length ? dia.nombre : 'Entrenamiento', u: unidad(), min: Gen.minutosDia(dia.items), items, plan: t.plan, hechas: t.hechas, updatedAt: Date.now() };
+    S.tocar('logs');
+  }
+  function agregarAlRegistro(f, id) {
+    const s = st(), e = S.ejercicio(id), it = Gen.nuevoItem(e, s.profile.encuesta, 0), r = registro(f) || { fecha: f, rid: s.rutinas.actual, nombre: 'Entrenamiento', u: unidad(), min: 0, items: [], plan: 0 }, nuevo = !registro(f);
+    if (e.tipo === 'k') it.series = [{ reps: '15 min', peso: '', tipo: 'n' }];
+    r.items = (r.items || []).concat([{ ex: id, nombre: e.nombre, u: unidad(), plan: it.series.length, sets: it.series.map(x => ({ kg: '', reps: x.reps || '', tipo: x.tipo })) }]);
+    if (nuevo || r.plan) { const t = totalesReg(r.items); r.plan = t.plan; r.hechas = t.hechas; }
+    r.min = (r.min || 0) + Gen.minutosItem(it); r.updatedAt = Date.now(); s.logs[f] = r; S.tocar('logs');
+  }
   function hojaFecha(f) {
-    const d = new Date(f + 'T12:00:00'), r = registro(f), dia = st().routine.dias[S.diaSemana(d)];
+    const d = new Date(f + 'T12:00:00'), r = registro(f), dS = S.diaSemana(d), dias = st().routine.dias, dia = dias[dS];
     const titulo = d.toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' });
     let h = cabHoja(titulo.charAt(0).toUpperCase() + titulo.slice(1), r ? r.nombre + (r.min ? ', ' + r.min + ' min' : '') : '');
     if (r) {
-      h += '<div class="lista">' + (r.items || []).map(it => '<div class="fila"><span class="cuerpo"><b>' + esc(it.nombre || S.ejercicio(it.ex).nombre) + '</b><span>' + it.sets.map(x => esc((x.kg ? x.kg + ' ' + (it.u || r.u || 'kg') + ' × ' : '') + (x.reps || '✓'))).join(', ') + '</span></span></div>').join('') + '</div>' +
-        '<div style="margin-top:18px"><button class="btn peligro" data-a="cal-borrar" data-v="' + f + '">Marcar como no entrenado</button></div>';
+      const av = avanceReg(r);
+      if (av.sabe) h += '<div class="reg-res">' + anillo(av.pct, av.nivel) + '<div><b>' + (av.pct >= 100 ? 'Entrenamiento completo' : 'Completaste el ' + av.pct + '%') + '</b><span>' + av.hechas + ' de ' + av.plan + ' series</span></div></div>';
+      h += '<div class="tarjeta lista-ej reg">' + (r.items || []).map(it => {
+        const e = S.ejercicio(it.ex), n = (it.sets || []).length, p = it.plan || n, pct = p ? Math.min(100, Math.round(100 * n / p)) : 0;
+        return '<div class="fila">' + miniFoto(e) + '<span class="cuerpo"><b>' + esc(it.nombre || e.nombre) + '</b><span>' + esc(loHecho(it, r)) + '</span></span>' + anillo(pct, pct < 25 ? 'r' : pct < 75 ? 'a' : 'v', true) + '</div>';
+      }).join('') + '</div>' + (r.items && r.items.length ? '' : '<p class="tenue">Este día está marcado, pero sin ejercicios.</p>') +
+        '<div class="pila" style="margin-top:16px"><button class="btn" data-a="cal-agregar" data-v="' + f + '">Agregar un ejercicio que hice</button><button class="btn peligro" data-a="cal-borrar" data-v="' + f + '">Marcar como no entrenado</button></div>';
     } else if (f > S.hoy()) {
       h += '<p class="tenue">' + (dia.items.length ? 'Ese día toca: ' + esc(dia.nombre) + '.' : 'Ese día toca descanso.') + '</p>';
     } else {
-      h += '<p class="tenue">Sin registro este día.' + (dia.items.length ? ' Tocaba: ' + esc(dia.nombre) + '.' : ' Tocaba descanso.') + '</p>' +
-        '<div style="margin-top:18px"><button class="btn primario" data-a="cal-marcar" data-v="' + f + '">Marcar como entrenado</button></div>';
+      const otros = Object.keys(dias).some(k => +k !== dS && dias[k].items.length);
+      h += '<p class="tenue">Sin registro este día.' + (dia.items.length ? ' Tocaba: ' + esc(dia.nombre) + '.' : ' Tocaba descanso.') + ' ¿Qué hiciste?</p><div class="pila" style="margin-top:16px">' +
+        (dia.items.length ? '<button class="btn primario" data-a="cal-marcar" data-v="' + f + '" data-d="' + dS + '">Lo que tocaba: ' + esc(dia.nombre) + '</button>' : '') +
+        (otros ? '<button class="btn' + (dia.items.length ? '' : ' primario') + '" data-a="cal-otro" data-v="' + f + '">El entrenamiento de otro día</button>' : '') +
+        '<button class="btn" data-a="cal-agregar" data-v="' + f + '">Otros ejercicios: los elijo yo</button></div>';
     }
     abrir(h);
   }
@@ -1019,9 +1152,56 @@
       $('#musc-lect').innerHTML = '<b>' + esc(G.Musculos.NOMBRE[k]) + '</b>: ' + (g ? series(g.n) : 'sin series en este periodo');
       toque('ligero');
     },
+    'cal-marcar'(el) {
+      const f = el.dataset.v, dF = S.diaSemana(new Date(f + 'T12:00:00')), d = +el.dataset.d || dF, nom = st().routine.dias[d].nombre, n = DIAS[dF - 1].toLowerCase();
+      registrarDia(f, d); render(true);
+      if (d === dF || st().active) { cerrar(); toast('Día marcado'); return; }
+      // Hizo el entrenamiento de otro día: se pregunta si así se queda la rutina.
+      abrir(cabHoja('Día marcado', '¿Quieres que ' + nom + ' sea los ' + n + (/s$/.test(n) ? '' : 's') + ' de ahora en adelante?') +
+        '<div class="pila"><button class="btn primario" data-a="cal-fijar" data-de="' + d + '" data-para="' + dF + '">Sí, cambiar mi rutina</button><button class="btn" data-a="cerrar">No, solo fue esa vez</button></div>' +
+        (st().routine.dias[dF].items.length ? '<p class="tenue chico" style="margin-top:12px">Ese día ya tiene ' + esc(st().routine.dias[dF].nombre) + ': los dos se intercambian.</p>' : ''));
+    },
+    'cal-fijar'(el) { if (moverDia(+el.dataset.de, +el.dataset.para, 'cambiar', 'siempre')) { cerrar(); render(true); toast('Rutina cambiada'); } },
+    'cal-otro'(el) {
+      const f = el.dataset.v, dF = S.diaSemana(new Date(f + 'T12:00:00')), dias = st().routine.dias;
+      abrir(cabHoja('¿Cuál hiciste?', 'Se marca completo en ese día') + '<div class="lista">' + DIAS.map((n, i) => i + 1 === dF || !dias[i + 1].items.length ? '' : '<button class="fila" data-a="cal-marcar" data-v="' + f + '" data-d="' + (i + 1) + '"><span class="cuerpo"><b>' + esc(dias[i + 1].nombre) + '</b><span>' + n + ', ' + dias[i + 1].items.length + ' ejercicios</span></span><span class="chev">›</span></button>').join('') + '</div>');
+    },
+    'cal-agregar'(el) { const f = el.dataset.v; hojaPick('agregar'); ui.pick = { modo: 'log', fecha: f }; },
+    // Hoy: menú del día, editar ahí mismo, mover y bloques
+    'hoy-menu'(el) {
+      const d = +el.dataset.v, tiene = st().routine.dias[d].items.length > 0, m = document.createElement('div');
+      const op = (a, ico, t) => '<button role="menuitem" data-a="' + a + '" data-v="' + d + '"><svg viewBox="0 0 24 24" aria-hidden="true">' + ico + '</svg>' + t + '</button>';
+      m.id = 'menu'; m.innerHTML = '<div class="menu" role="menu">' +
+        op('hoy-editar', '<path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6"/><path d="M17.5 3.5l3 3L12 15l-4 1 1-4z"/>', 'Editar este día') +
+        op('menu-ia', '<path d="M12 3c.7 5 3 7.300 8 8-5 .7-7.300 3-8 8-.7-5-3-7.300-8-8 5-.7 7.300-3 8-8z"/>', 'Armar con IA') +
+        (tiene ? op('hoy-mover', '<path d="M20 7H4M8 3L4 7l4 4M4 17h16M16 13l4 4-4 4"/>', 'Mover a otro día') + op('rut-descanso', '<path d="M20 14.500A8 8 0 0 1 9.500 4a8 8 0 1 0 10.500 10.500z"/>', 'Dejar como descanso') : '') + '</div>';
+      document.body.appendChild(m);
+    },
+    'menu-ia'(el) { ui.verDia = +el.dataset.v; abrirIA('dia', +el.dataset.v); },
+    'hoy-mover'(el) { ui.mov = null; hojaMover(+el.dataset.v); },
+    'mov-a'(el) { ui.mov.a = +el.dataset.v; hojaMover(ui.mov.de); },
+    'mov-modo'(el) { ui.mov.modo = el.dataset.v; hojaMover(ui.mov.de); },
+    'mov-alc'(el) { ui.mov.alcance = el.dataset.v; hojaMover(ui.mov.de); },
+    'mov-ok'() {
+      const m = ui.mov, nom = st().routine.dias[m.de].nombre;
+      if (!m.a || !moverDia(m.de, m.a, m.modo, m.alcance)) return;
+      cerrar(); ui.mov = null; ui.dia = null; ui.blq = null; ui.verDia = m.a; render(true);
+      toast(nom + ' pasa al ' + DIAS[m.a - 1].toLowerCase() + (m.alcance === 'semana' ? ', solo esta semana' : ''));
+    },
+    'sem-deshacer'() { if (st().active) { toast('Termina o cancela el entrenamiento antes'); return; } regresarSemana(); ui.blq = null; render(true); toast('Tu semana volvió a como estaba'); },
+    blq(el) { ui.blq = { dia: ui.verDia || S.diaSemana(), k: +el.dataset.v }; render(true); toque('sel'); },
+    'vacio-yo'(el) { const d = +el.dataset.v; ui.verDia = d; ui.dia = d; render(true); hojaPick('agregar'); },
+    'vacio-ia'(el) { ui.verDia = +el.dataset.v; abrirIA('dia', +el.dataset.v); },
+    'desc-borrar'(el) {
+      const d = +el.dataset.v;
+      confirmar('¿Borrar los ejercicios del ' + DIAS[d - 1].toLowerCase() + '?', 'Se quitan de tu rutina, todas las semanas. Lo que ya entrenaste sigue en el calendario.', 'Borrar ejercicios', () => {
+        if (st().active) { toast('Termina o cancela el entrenamiento antes'); return; }
+        st().routine.dias[d] = DESCANSO(); S.tocar('routine'); ui.dia = null; render(true); toast(DIAS[d - 1] + ' queda como descanso');
+      }, true);
+    },
     'cal-info'() {
-      abrir(cabHoja('Cómo leer el calendario') + '<div class="leyenda"><span><i></i>Día que entrenaste</span><span><i class="p"></i>Día que toca entrenar según tu rutina</span><span><i class="h"></i>Hoy</span></div>' +
-        '<p class="tenue chico" style="margin-top:14px">Toca cualquier día para ver lo que hiciste o marcarlo. El cumplimiento compara los días que entrenaste con los que tocaban en ese mes.</p>');
+      abrir(cabHoja('Cómo leer el calendario') + '<div class="leyenda"><span><i></i>Entrenaste: verde si hiciste 75% o más de las series</span><span><i class="am"></i>Amarillo: entre 25% y 75%</span><span><i class="ro"></i>Rojo: menos de 25%</span><span><i class="p"></i>Día que toca entrenar según tu rutina</span><span><i class="h"></i>Hoy</span></div>' +
+        '<p class="tenue chico" style="margin-top:14px">Toca cualquier día para ver lo que hiciste o marcarlo. El cumplimiento compara los días que entrenaste con los que tocaban en ese mes: cuenta desde que creaste tu rutina, y el día de hoy cuenta hasta que lo entrenas.</p>');
     },
     'pe-met'(el) { const y = hoja.firstChild.scrollTop; ui.pe.met = el.dataset.v; hojaProgreso(ui.pe.id); hoja.firstChild.style.animation = 'none'; hoja.firstChild.scrollTop = y; },
     'sug-usar'(el) {
@@ -1037,7 +1217,7 @@
     'rut-abrir'(el) {
       const id = el.dataset.id, e = st().rutinas.lista.find(x => x.id === id);
       if (id !== st().rutinas.actual) { if (!usarRutina(id)) return; toast('Ahora usas la rutina ' + e.nombre); }
-      acciones.tab({ dataset: { v: 'hoy' } });
+      ui.tab = 'hoy'; ui.dia = null; ui.verDia = null; ui.ej = null; render(false, 'lento');
     },
     'rut-menu'(el) { hojaRutina(el.dataset.id); },
     'rut-nueva'() { if (st().active) { toast('Termina o cancela el entrenamiento antes de crear otra rutina'); return; } hojaNueva(); },
@@ -1127,8 +1307,8 @@
     },
 
     // Hoy y entrenamiento
-    'hoy-dia'(el) { ui.verDia = +el.dataset.v; render(); },
-    'hoy-editar'(el) { ui.dia = +el.dataset.v; render(false, 'der'); },
+    'hoy-dia'(el) { ui.verDia = +el.dataset.v; if (ui.dia) ui.dia = ui.verDia; render(true); },
+    'hoy-editar'(el) { ui.dia = +el.dataset.v; ui.verDia = ui.dia; render(true); },
     'ent-empezar'(el) {
       const d = +el.dataset.v; sesion(true, d);
       const abre = !ui.ej;
@@ -1218,10 +1398,8 @@
     },
 
     // IA
-    'ia-abrir'(el) {
-      ui.ia = { alcance: el.dataset.v, dia: ui.dia, pedido: '', usarPerfil: true, actual: false };
-      if (IA.listo()) hojaIA(); else hojaIAConfig();
-    },
+    'ia-abrir'(el) { abrirIA(el.dataset.v, ui.dia || ui.verDia || S.diaSemana()); },
+    'ia-alc'(el) { leerHojaIA(); ui.ia.alcance = el.dataset.v; if (el.dataset.v === 'semana') ui.ia.actual = true; hojaIA(); },
     'ia-config-aj'() { ui.ia = null; hojaIAConfig(); },
     'ia-config'() { leerHojaIA(); hojaIAConfig(); },
     'ia-prov'(el) { const c = IA.config(); c.proveedor = el.dataset.v; IA.guardar(c); hojaIAConfig(); },
@@ -1239,7 +1417,7 @@
       x.cargando = true; hojaIA();
       try {
         x.resultado = await IA.generar({ alcance: x.alcance, dia: x.dia, pedido: x.pedido, usarPerfil: !!(enc && !enc.manual && x.usarPerfil !== false), encuesta: enc,
-          actual: x.actual ? IA.rutinaComoTexto(s.routine) : '' });
+          actual: x.actual || x.alcance === 'dia' ? IA.rutinaComoTexto(s.routine) : '' });
       } catch (e) { toast(e.message === 'sin-internet' ? 'Necesitas internet para usar la IA' : e.message); }
       x.cargando = false;
       if (ui.ia === x && !hoja.hidden) hojaIA();
@@ -1253,13 +1431,17 @@
         for (let d = 1; d <= 7; d++) s.routine.dias[d] = r.dias[d] || { nombre: 'Descanso', items: [] };
         s.active = null;
       }
-      if (x.alcance !== 'dia') { ui.tab = 'hoy'; ui.dia = null; ui.verDia = null; }
+      if (x.alcance !== 'dia') { ui.tab = 'hoy'; ui.dia = null; ui.verDia = null; } else ui.verDia = x.dia;
       S.tocar('routine'); ui.ia = null; cerrar(); render(); toast('Rutina actualizada. Puedes cambiar lo que quieras');
     },
 
     // Rutina
-    'rut-volver'() { ui.verDia = ui.dia; ui.dia = null; render(false, 'izq'); },
-    'rut-descanso'() { confirmar('¿Dejar ' + DIAS[ui.dia - 1].toLowerCase() + ' como descanso?', 'Se quitan los ejercicios de este día.', 'Dejar como descanso', () => { st().routine.dias[ui.dia] = { nombre: 'Descanso', items: [] }; S.tocar('routine'); render(); }, true); },
+    'rut-volver'() { ui.verDia = ui.dia; ui.dia = null; render(true); },
+    'rut-descanso'(el) {
+      const d = +(el && el.dataset.v) || ui.dia, dia = st().routine.dias[d];
+      abrir(cabHoja('Dejar ' + DIAS[d - 1].toLowerCase() + ' como descanso', '¿Qué hago con ' + dia.nombre + '?') +
+        '<div class="pila"><button class="btn primario" data-a="hoy-mover" data-v="' + d + '">Pasar los ejercicios a otro día</button><button class="btn peligro" data-a="desc-borrar" data-v="' + d + '">Borrarlos de la rutina</button></div>');
+    },
     'rut-cambiar'() {
       abrir(cabHoja('Intercambiar ' + DIAS[ui.dia - 1].toLowerCase() + ' con') + '<div class="lista">' + DIAS.map((n, i) => i + 1 === ui.dia ? '' : '<button class="fila" data-a="rut-cambio" data-v="' + (i + 1) + '"><span class="cuerpo"><b>' + n + '</b><span>' + esc(st().routine.dias[i + 1].items.length ? st().routine.dias[i + 1].nombre : 'Descanso') + '</span></span></button>').join('') + '</div>');
     },
@@ -1298,11 +1480,6 @@
     'cal-mes'(el) { const h = new Date(), m = ui.mes || { y: h.getFullYear(), m: h.getMonth() }, d = new Date(m.y, m.m + (+el.dataset.v), 1); ui.mes = { y: d.getFullYear(), m: d.getMonth() }; render(false, +el.dataset.v > 0 ? 'der' : 'izq'); },
     'cal-dia'(el) { hojaFecha(el.dataset.v); },
     'cal-borrar'(el) { const f = el.dataset.v; confirmar('¿Marcar como no entrenado?', 'Se quita la marca de ese día y las series que registraste ahí.', 'Quitar la marca', () => { st().logs[f] = { fecha: f, borrado: true, updatedAt: Date.now() }; S.tocar('logs'); render(true); toast('Día desmarcado'); }, true); },
-    'cal-marcar'(el) {
-      const f = el.dataset.v, dia = st().routine.dias[S.diaSemana(new Date(f + 'T12:00:00'))];
-      st().logs[f] = { fecha: f, rid: st().rutinas.actual, nombre: dia.items.length ? dia.nombre : 'Entrenamiento', u: unidad(), min: 0, updatedAt: Date.now(), items: dia.items.map(it => ({ ex: it.ex, nombre: S.ejercicio(it.ex).nombre, u: uni(it), sets: it.series.map(x => ({ kg: x.peso || '', reps: x.reps || '' })) })) };
-      S.tocar('logs'); cerrar(); render(true); toast('Día marcado');
-    },
 
     // Ajustes
     'aj-encuesta'() { acciones.encuesta(); },
@@ -1328,7 +1505,20 @@
     'dr-salir'() { confirmar('¿Desconectar Google Drive?', 'Tus datos siguen en este teléfono y la copia de Drive no se borra.', 'Desconectar', () => { D.salir(); render(true); }); }
   };
 
+  // Dejar presionado un día de la semana: mover su entrenamiento o armar un día libre.
+  let largo = null;
+  document.addEventListener('pointerdown', ev => {
+    const b = ev.target.closest && ev.target.closest('.semana button'); if (!b || ui.dia || ui.ej) return;
+    const d = +b.dataset.v, yo = { x: ev.clientX, y: ev.clientY, listo: false, suelta: 0 };
+    yo.t = setTimeout(() => { yo.listo = true; toque('fuerte'); ui.verDia = d; ui.mov = null; render(true); if (st().routine.dias[d].items.length) hojaMover(d); else hojaDiaVacio(d); }, 480);
+    largo = yo;
+  });
+  const sinLargo = () => { if (!largo) return; if (largo.listo) largo.suelta = Date.now(); else { clearTimeout(largo.t); largo = null; } };
+  document.addEventListener('pointermove', ev => { if (largo && !largo.listo && Math.hypot(ev.clientX - largo.x, ev.clientY - largo.y) > 10) sinLargo(); });
+  document.addEventListener('pointerup', sinLargo); document.addEventListener('pointercancel', sinLargo);
   document.addEventListener('click', ev => {
+    // El toque que suelta una pulsación larga no cuenta como otro toque.
+    if (largo && largo.listo) { const reciente = !largo.suelta || Date.now() - largo.suelta < 450; largo = null; if (reciente) return; }
     const menu = $('#menu'); if (menu) menu.remove();
     if (ev.target === hoja) { cerrar(); return; }
     const el = ev.target.closest('[data-a]');
@@ -1343,6 +1533,7 @@
     else if (c === 'se-reps' && it) { it.series[+el.dataset.v].reps = el.value.trim(); S.guardar(); }
     else if (c === 'se-peso' && it) { it.series[+el.dataset.v].peso = el.value.trim().replace(',', '.'); S.guardar(); }
     else if (c === 'ej-nota' && it) { it.nota = el.value; S.guardar(); }
+    else if (c === 'dia-nombre' && ui.dia) { const d = st().routine.dias[ui.dia]; if (d.items.length) { d.nombre = el.value.trim() || 'Entrenamiento'; S.guardar(); } }
   });
   document.addEventListener('change', ev => {
     const el = ev.target, c = el.dataset && el.dataset.c;

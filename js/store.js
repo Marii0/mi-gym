@@ -120,7 +120,7 @@
   function ultimo(exId, antesDe) {
     const fechas = Object.keys(state.logs).filter(f => !state.logs[f].borrado && deRutina(state.logs[f]) && (!antesDe || f < antesDe)).sort().reverse();
     for (let i = 0; i < fechas.length; i++) {
-      const it = (state.logs[fechas[i]].items || []).find(x => x.ex === exId);
+      const it = (state.logs[fechas[i]].items || []).find(x => x.ex === exId && x.sets && x.sets.length);
       if (it && it.sets && it.sets.length) return { fecha: fechas[i], sets: it.sets, u: it.u || state.logs[fechas[i]].u };
     }
     return null;
@@ -128,7 +128,7 @@
   // Todas las veces que se hizo un ejercicio, de la más reciente a la más antigua.
   function historial(exId) {
     return Object.keys(state.logs).filter(f => !state.logs[f].borrado && deRutina(state.logs[f])).sort().reverse().map(f => {
-      const it = (state.logs[f].items || []).find(x => x.ex === exId);
+      const it = (state.logs[f].items || []).find(x => x.ex === exId && x.sets && x.sets.length);
       return it && it.sets && it.sets.length ? { fecha: f, sets: it.sets, u: it.u || state.logs[f].u } : null;
     }).filter(Boolean);
   }

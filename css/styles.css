@@ -550,3 +550,48 @@ button.num.ro.vacio { color: var(--tenue); }
 .dos-datos .tarjeta { padding: 12px 16px; border-radius: 22px; }
 .dos-datos span, .dos-datos small { display: block; font-size: .78rem; color: var(--tenue); }
 .dos-datos b { display: block; font-size: 1.2rem; font-weight: 700; line-height: 1.3; }
+
+/* ---------- 1.8: editar en Hoy, bloques, mover días y avance del entrenamiento ---------- */
+.a-lento { animation: a-lento .55s cubic-bezier(.2, .8, .2, 1); }
+@keyframes a-lento { from { opacity: 0; transform: translateY(22px) scale(.975); } }
+.titulo-ed { flex: 1; min-width: 0; height: 46px; padding: 0 14px; border: 1.5px solid transparent; border-radius: 16px; background: var(--panel); color: var(--tiza); font: 700 1.5rem var(--texto); letter-spacing: -.01em; }
+.titulo-ed:focus { outline: none; border-color: var(--acento); }
+.titulo-ed:disabled { opacity: .6; }
+.aviso-sem { margin: -6px 2px 14px; font-size: .84rem; color: var(--tenue); }
+.semana button.hecho.a { background: var(--ambar); }
+.semana button.hecho.r { background: var(--rojo); }
+.semana button.hecho.a.sel { box-shadow: 0 0 0 2px var(--fondo), 0 0 0 3.5px var(--ambar); }
+.semana button.hecho.r.sel { box-shadow: 0 0 0 2px var(--fondo), 0 0 0 3.5px var(--rojo); }
+.dia.hecho.a { background: var(--ambar); }
+.dia.hecho.r { background: var(--rojo); }
+.dia.hecho.a.es-hoy { box-shadow: 0 0 0 2px var(--fondo), 0 0 0 3.5px var(--ambar); }
+.dia.hecho.r.es-hoy { box-shadow: 0 0 0 2px var(--fondo), 0 0 0 3.5px var(--rojo); }
+.leyenda i.am { background: var(--ambar); }
+.leyenda i.ro { background: var(--rojo); }
+.tarjeta.bloque { padding: 0 16px; margin-bottom: 10px; overflow: hidden; }
+.blq-cab { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 66px; padding: 10px 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.blq-cab .cuerpo { flex: 1; min-width: 0; }
+.blq-cab .cuerpo b { display: block; font-size: 1.12rem; font-weight: 600; }
+.blq-cab .cuerpo span { display: block; font-size: .86rem; color: var(--tenue); }
+.blq-n { width: 30px; height: 30px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--panel2); font-size: .9rem; font-weight: 700; }
+.bloque.abierto .blq-n { background: var(--acento); color: var(--sobre-acento); }
+.bloque.listo .blq-n { background: rgba(181, 242, 61, .18); color: var(--acento); }
+.blq-cab .chev { color: var(--tenue); font-size: 1.4rem; line-height: 1; transition: transform .25s; }
+.bloque.abierto .blq-cab .chev { transform: rotate(90deg); }
+.bloque .lista-ej { border-top: 1px solid var(--linea); animation: a-fade .3s ease-out; }
+.dias-opc { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.dias-opc button { min-height: 56px; padding: 8px 14px; border: 0; border-radius: 18px; background: var(--panel); text-align: left; cursor: pointer; transition: transform .2s, box-shadow .2s, background-color .2s; }
+.dias-opc button:active { transform: scale(.96); }
+.dias-opc b { display: block; font-weight: 600; }
+.dias-opc span { display: block; font-size: .8rem; color: var(--tenue); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dias-opc button[aria-pressed="true"] { background: rgba(181, 242, 61, .12); box-shadow: inset 0 0 0 1.5px var(--acento); }
+.btn:disabled { opacity: .4; }
+.anillo.a circle.a { stroke: var(--ambar); }
+.anillo.r circle.a { stroke: var(--rojo); }
+.anillo.chico { width: 38px; height: 38px; }
+.anillo.chico text { font-size: 21px; }
+.reg-res { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }
+.reg-res b { display: block; font-weight: 600; }
+.reg-res span { display: block; font-size: .86rem; color: var(--tenue); }
+.lista-ej.reg .fila { gap: 12px; cursor: default; }
+.lista-ej.reg .cuerpo b { font-size: 1.02rem; }
