@@ -17,11 +17,11 @@
       "screenshots": [],
       "versions": [
         {
-          "version": "1.8.0",
+          "version": "1.9.0",
           "date": "2026-12-06",
-          "localizedDescription": "Editar el día sin salir de Hoy, menú del día, mover entrenamientos a otro día (solo esta semana o siempre), bloques cuando juntas dos, colores según lo que completaste y hoja del día nueva en el calendario.",
+          "localizedDescription": "Continúa el entrenamiento del día donde lo dejaste. Las rutinas se seleccionan y la flecha abre Hoy. Selectores que se deslizan, barra de abajo translúcida, bloques que se cierran y transición al editar.",
           "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/ios/MiGym.ipa",
-          "size": 8725886,
+          "size": 8727732,
           "minOSVersion": "14.0"
         }
       ],
