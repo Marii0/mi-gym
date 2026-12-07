@@ -17,11 +17,11 @@
       "screenshots": [],
       "versions": [
         {
-          "version": "1.12.0",
-          "date": "2026-12-06",
-          "localizedDescription": "Encabezado y barra de abajo de cristal. En el calendario, el editor de un ejercicio se abre encima del día y las rutinas del día se pliegan con suavidad. Al mover un día con dos bloques, se eligen en una lista.",
+          "version": "1.13.0",
+          "date": "2026-12-07",
+          "localizedDescription": "Las notas solo se escriben en Editar y quedan a la vista cuando sale el teclado. Más y menos cambian de uno en uno.",
           "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/ios/MiGym.ipa",
-          "size": 8732267,
+          "size": 8732667,
           "minOSVersion": "14.0"
         }
       ],
