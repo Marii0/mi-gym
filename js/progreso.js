@@ -58,6 +58,22 @@
     });
     return Object.keys(t).map(g => ({ g, nombre: G.GRUPOS[g] || 'Otro', n: t[g] })).sort((a, b) => b.n - a.n);
   }
+  // Series por músculo entre dos fechas (incluidas). El músculo principal de un ejercicio cuenta la serie entera y el secundario, media.
+  function porMusculo(desde, hasta) {
+    const t = {};
+    registros().forEach(r => {
+      if (r.fecha < desde || r.fecha > hasta) return;
+      (r.items || []).forEach(it => {
+        const k = (it.sets || []).filter(x => x.tipo !== 'c').length, m = G.Musculos.de(S.ejercicio(it.ex));
+        if (!k) return;
+        m[0].forEach(q => { t[q] = (t[q] || 0) + k; });
+        m[1].forEach(q => { t[q] = (t[q] || 0) + k / 2; });
+      });
+    });
+    const claves = Object.keys(t), max = Math.max(0, ...claves.map(k => t[k])), niveles = {};
+    claves.forEach(k => { niveles[k] = Math.max(1, Math.ceil(4 * t[k] / max)); });
+    return { niveles, max, lista: claves.map(k => ({ k, nombre: G.Musculos.NOMBRE[k], n: t[k] })).sort((a, b) => b.n - a.n) };
+  }
   // Cada vez que se hizo un ejercicio, de la más antigua a la más reciente, con sus números ya sumados.
   function deEjercicio(id, u) {
     return S.historial(id).reverse().map(h => {
@@ -186,5 +202,5 @@
     return s + '</svg>';
   }
 
-  G.Prog = { num, conv, fmt, corta, lunes, general, porGrupo, deEjercicio, marcas, sugerir, alternativas, equipo, barras, linea };
+  G.Prog = { num, conv, fmt, corta, lunes, general, porGrupo, porMusculo, soloNumero, deEjercicio, marcas, sugerir, alternativas, equipo, barras, linea };
 })();

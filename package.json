@@ -1,8 +1,8 @@
 {
   "name": "mi-gym",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "private": true,
-  "description": "Mi Gym: app de rutina de gym. Este archivo solo se usa para compilar la app nativa de iOS.",
+  "description": "My Gym: app de rutina de gym. Este archivo solo se usa para compilar la app nativa de iOS.",
   "scripts": {
     "www": "node native/copiar-www.js",
     "ios": "npm run www && npx cap add ios && node native/ajustar-ios.js && npx cap sync ios && ruby native/agregar-widget.rb"

@@ -1,6 +1,6 @@
 {
-  "name": "Mi Gym",
-  "short_name": "Mi Gym",
+  "name": "My Gym",
+  "short_name": "My Gym",
   "description": "Rutina de gym personalizada, descansos con pitido y calendario. Funciona sin internet.",
   "lang": "es",
   "start_url": "./",
