@@ -640,7 +640,9 @@
     h += '<div class="st-desc" id="t-fila"><span>Descanso</span><button class="t-reloj' + (x.rueda ? ' abierta' : '') + '" id="t-reloj" data-a="' + (ed ? 't-rueda' : 'num-editar') + '" data-c="rest" aria-label="Tiempo de descanso">' + reloj(it.rest) + '</button>' +
       (ed ? '<span class="t-hueco"></span><span></span>' : '<button class="pildora suave" id="t-btn" data-a="t-toggle">Iniciar</button>') + '</div>' + (x.rueda ? rueda(it.rest) : '') + '</div>';
     if (!ed && !cardio) h += filaSugerencia(it, e);
-    h += '<h2 class="sub-t">Notas</h2><textarea class="notas" data-c="ej-nota" maxlength="300" placeholder="Por ejemplo: asiento en la posición 4, 2 repeticiones de reserva">' + esc(it.nota || '') + '</textarea>';
+    // Las notas solo se escriben en modo Editar; fuera de él se leen.
+    h += '<h2 class="sub-t">Notas</h2>' + (ed ? '<textarea class="notas" data-c="ej-nota" maxlength="300" placeholder="Por ejemplo: asiento en la posición 4, 2 repeticiones de reserva">' + esc(it.nota || '') + '</textarea>'
+      : '<p class="notas lectura' + (it.nota ? '' : ' vacia') + '">' + (it.nota ? esc(it.nota) : 'Sin notas. Se escriben desde Editar, en los tres puntos.') + '</p>');
     const ico = d => '<span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">' + d + '</svg></span>';
     if (ed) h += (x.salir ? '<button class="fila-liga" data-a="it-cambiar">' + ico('<path d="M7 9h11l-3-3M17 15H6l3 3"/>') + '<span>Reemplazar ejercicio</span></button>' : '') +
       '<button class="fila-liga" data-a="ej-editar" data-id="' + esc(it.ex) + '">' + ico('<path d="M5 19l1-4L16 5l3 3L9 18z"/>') + '<span>Cambiar nombre, tips o imagen</span></button>' +
@@ -1113,7 +1115,7 @@
         '<section class="grupo"><h2>Pantalla</h2>' + interruptor('pantalla', 'Mantener la pantalla encendida al entrenar', D.nativo ? 'Si bloqueas el iPhone, el aviso llega como notificación con sonido' : 'Con el iPhone bloqueado el pitido no puede sonar') +
           (D.nativo ? interruptor('tarjeta', 'Mostrar el descanso en la pantalla de bloqueo', 'Aparece debajo de lo que estés escuchando y se quita sola al terminar. Necesita iOS 16.2 o más nuevo') : '') + '</section>' +
         '<section class="grupo"><h2>Uso sin internet</h2><p id="aj-fotos">Revisando dibujos guardados…</p>' + (D.nativo ? '' : '<div style="margin-top:12px"><button class="btn" data-a="aj-fotos">Descargar todos los dibujos</button></div>') + '</section>' +
-        '<p class="creditos">Dibujos: Everkinetic (everkinetic.com), CC BY-SA 4.0, adaptados.</p>' +
+        
         '<section class="grupo"><h2>Tus datos</h2><div class="pila"><button class="btn" data-a="aj-texto">Exportar mi rutina como texto</button><button class="btn" data-a="aj-importar">Importar una rutina de texto</button><button class="btn" data-a="aj-exportar">Descargar una copia completa</button><button class="btn peligro" data-a="aj-borrar">Borrar todo de este teléfono</button></div></section></div>',
       tabs: true
     };
@@ -1725,7 +1727,7 @@
     if (k === 'sg') { const l = [...vista.querySelectorAll('input.num')], n = l[l.indexOf(el) + 1]; if (n) n.focus(); else el.blur(); toque('sel'); return; }
     if (k === 'br') v = fresco ? '' : v.slice(0, -1);
     else if (k === '+' || k === '-') {
-      const paso = el.dataset.c === 'se-peso' ? (uni(itemActual()) === 'kg' ? 2.5 : 5) : 1;
+      const paso = 1;   // de uno en uno: 1 lb, 1 kg o 1 repetición
       v = String(Math.round(Math.max(0, (parseFloat(v) || 0) + (k === '+' ? paso : -paso)) * 100) / 100);
     } else if (k === '.') { if (fresco || !v) v = '0.'; else if (v.indexOf('.') < 0) v += '.'; else return; }
     else { v = fresco || v === '0' ? k : v + k; if (v.length > 6) return; }
@@ -1817,19 +1819,30 @@
   });
   // Cuando sale el teclado, la app se encoge a lo que queda visible (en vez de que toda la ventana se mueva)
   // y se esconden el pie y las pestañas para dejar espacio.
+  const alCampo = () => { const el = document.activeElement; if (el && /INPUT|TEXTAREA/.test(el.tagName) && vista.contains(el)) el.scrollIntoView({ block: 'center' }); };
+  const conTeclado = (alto, hay) => {
+    document.documentElement.style.setProperty('--alto', Math.round(alto) + 'px');
+    app.classList.toggle('teclado', hay);
+    if (hay) { alCampo(); setTimeout(alCampo, 120); setTimeout(alCampo, 380); }
+    window.scrollTo(0, 0);
+  };
+  let nativo = false;   // en el iPhone el aviso del teclado llega de la app; en el navegador, del tamaño de la ventana
   if (window.visualViewport) {
     const vv = window.visualViewport;
-    const ajustar = () => {
-      const teclado = vv.height < window.innerHeight - 120;
-      document.documentElement.style.setProperty('--alto', Math.round(vv.height) + 'px');
-      app.classList.toggle('teclado', teclado);
-      const el = document.activeElement;
-      if (teclado && el && /INPUT|TEXTAREA/.test(el.tagName) && vista.contains(el)) el.scrollIntoView({ block: 'center' });
-      window.scrollTo(0, 0);
-    };
-    vv.addEventListener('resize', ajustar);
+    vv.addEventListener('resize', () => { if (!nativo) conTeclado(vv.height, vv.height < window.innerHeight - 120); });
     vv.addEventListener('scroll', () => window.scrollTo(0, 0));
   }
+  // En la app del iPhone la ventana no se encoge sola cuando sale el teclado: se le quita su alto para que lo que escribes quede a la vista.
+  try {
+    const K = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Keyboard;
+    if (K && K.addListener) {
+      K.addListener('keyboardWillShow', info => { nativo = true; conTeclado(window.innerHeight - ((info && info.keyboardHeight) || 300), true); });
+      K.addListener('keyboardDidShow', () => { alCampo(); });
+      K.addListener('keyboardWillHide', () => { conTeclado(window.innerHeight, false); });
+    }
+  } catch (e) { /* navegador */ }
+  // Al tocar un campo de texto, se acomoda a la vista aunque el aviso del teclado tarde.
+  document.addEventListener('focusin', ev => { if (/TEXTAREA|INPUT/.test(ev.target.tagName) && ev.target.inputMode !== 'none') setTimeout(alCampo, 350); });
   document.addEventListener('focusout', () => setTimeout(() => window.scrollTo(0, 0), 60));
   // Sin zoom: ni con doble toque ni pellizcando (como una app normal).
   document.addEventListener('gesturestart', ev => ev.preventDefault());
