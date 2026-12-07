@@ -521,8 +521,8 @@ button.num.ro.vacio { color: var(--tenue); }
 .anillo circle.a { stroke: var(--acento); stroke-linecap: round; animation: anillo .7s cubic-bezier(.2, .8, .3, 1) both; }
 .anillo text { fill: var(--tiza); font: 700 15px var(--texto); }
 @keyframes anillo { from { stroke-dasharray: 0 158; } }
-.mr-datos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--linea); }
-.mr-datos b { display: block; font-size: 1.12rem; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mr-datos { display: flex; justify-content: space-between; gap: 14px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--linea); }
+.mr-datos b { display: block; font-size: 1.05rem; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .mr-datos b small { font-size: .78rem; font-weight: 600; color: var(--tenue); }
 .mr-datos span { font-size: .78rem; color: var(--tenue); }
 .sub-fila { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
