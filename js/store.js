@@ -112,15 +112,27 @@
   }
 
   // ¿Ese entrenamiento es de la rutina en uso? Los de antes de que hubiera varias rutinas son de la primera ("base").
+  // Un día puede traer ejercicios de dos rutinas: cada ejercicio dice de cuál es (los de antes, la del registro).
+  function ridItem(it, reg) { return (it && it.rid) || reg.rid || (state.rutinas ? state.rutinas.base : ''); }
   function deRutina(reg) {
-    const r = state.rutinas;
-    return !r || !r.lista.length || (reg.rid || r.base) === r.actual;
+    const r = state.rutinas; if (!r || !r.lista.length) return true;
+    const its = reg.items || [];
+    return its.length ? its.some(it => ridItem(it, reg) === r.actual) : (reg.rid || r.base) === r.actual;
+  }
+  // El registro visto desde la rutina en uso: solo sus ejercicios y su avance.
+  function soloRutina(reg) {
+    const r = state.rutinas; if (!r || !r.lista.length) return reg;
+    const todos = reg.items || [], items = todos.filter(it => ridItem(it, reg) === r.actual);
+    if (items.length === todos.length) return reg;
+    const c = Object.assign({}, reg, { items });
+    if (reg.plan) { c.plan = 0; c.hechas = 0; items.forEach(it => { const n = (it.sets || []).length, q = it.plan || n; c.plan += q; c.hechas += Math.min(n, q); }); }
+    return c;
   }
   // Última vez que se hizo un ejercicio con la rutina en uso (para sugerir peso y repeticiones).
   function ultimo(exId, antesDe) {
     const fechas = Object.keys(state.logs).filter(f => !state.logs[f].borrado && deRutina(state.logs[f]) && (!antesDe || f < antesDe)).sort().reverse();
     for (let i = 0; i < fechas.length; i++) {
-      const it = (state.logs[fechas[i]].items || []).find(x => x.ex === exId && x.sets && x.sets.length);
+      const it = (soloRutina(state.logs[fechas[i]]).items || []).find(x => x.ex === exId && x.sets && x.sets.length);
       if (it && it.sets && it.sets.length) return { fecha: fechas[i], sets: it.sets, u: it.u || state.logs[fechas[i]].u };
     }
     return null;
@@ -128,7 +140,7 @@
   // Todas las veces que se hizo un ejercicio, de la más reciente a la más antigua.
   function historial(exId) {
     return Object.keys(state.logs).filter(f => !state.logs[f].borrado && deRutina(state.logs[f])).sort().reverse().map(f => {
-      const it = (state.logs[f].items || []).find(x => x.ex === exId && x.sets && x.sets.length);
+      const it = (soloRutina(state.logs[f]).items || []).find(x => x.ex === exId && x.sets && x.sets.length);
       return it && it.sets && it.sets.length ? { fecha: f, sets: it.sets, u: it.u || state.logs[f].u } : null;
     }).filter(Boolean);
   }
@@ -136,6 +148,6 @@
   G.Store = {
     get state() { return state; },
     cargar, guardar, tocar, alCambiar, paquete, combinar, borrarTodo,
-    hoy, fechaISO, diaSemana, ejercicio, todos, fotos, ultimo, historial, deRutina
+    hoy, fechaISO, diaSemana, ejercicio, todos, fotos, ultimo, historial, deRutina, soloRutina, ridItem
   };
 })();

@@ -13,7 +13,7 @@
   function fecha(iso) { return new Date(iso + 'T12:00:00'); }
   function lunes(iso) { const d = fecha(iso); d.setDate(d.getDate() - (S.diaSemana(d) - 1)); return S.fechaISO(d); }
   function corta(iso) { const d = fecha(iso); return d.getDate() + ' ' + MES[d.getMonth()]; }
-  function registros() { const l = S.state.logs; return Object.keys(l).filter(f => l[f] && !l[f].borrado && S.deRutina(l[f])).sort().map(f => l[f]); }
+  function registros() { const l = S.state.logs; return Object.keys(l).filter(f => l[f] && !l[f].borrado && S.deRutina(l[f])).sort().map(f => S.soloRutina(l[f])); }
   // 1,284 / 12.9K: números cortos para que quepan en la gráfica.
   function fmt(n) {
     if (n >= 10000) return (n / 1000).toFixed(n >= 100000 ? 0 : 1).replace(/\.0$/, '') + 'K';
