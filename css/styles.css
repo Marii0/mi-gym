@@ -173,11 +173,8 @@ span.mini-foto { border-radius: 14px; background: var(--panel2); }
 .foto .sin { position: absolute; inset: 0; display: grid; place-items: center; color: var(--tenue); font-size: .9rem; }
 .ej .foto { aspect-ratio: auto; height: clamp(104px, 19vh, 210px); margin: 0 -18px; border-bottom: 1px solid var(--linea); }
 .ej .foto img { top: 0; left: 18px; width: calc(100% - 36px); height: calc(100% - 10px); }
-.ej.editando .foto { display: none; }
 .ej-titulo { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
 .ej-titulo h1 { font-size: 28px; font-weight: 700; letter-spacing: -.01em; }
-.ej.editando .ej-titulo { margin-top: 2px; }
-.ej.editando .ej-titulo h1 { font-size: 24px; }
 .info { width: 34px; height: 34px; flex: none; border: 0; border-radius: 50%; background: var(--indigo); color: #14161F; font: 800 1.1rem Georgia, "Times New Roman", serif; cursor: pointer; }
 .sub-t { margin: 16px 2px 10px; font-size: 21px; font-weight: 700; }
 .ej .tarjeta { padding: 6px 0 0; overflow: hidden; }
@@ -311,7 +308,6 @@ span.mini-foto { border-radius: 14px; background: var(--panel2); }
 .ej-img { position: relative; }
 .mapa-m { display: block; }
 .ej-img .mapa-m { position: absolute; right: -6px; bottom: 6px; width: 96px; height: auto; }
-.ej.editando .ej-img .mapa-m { display: none; }
 .mm.s { fill: rgba(181, 242, 61, .45); }
 .mm.p { fill: var(--acento); }
 .musc-info { display: flex; align-items: center; gap: 16px; margin-top: 12px; padding: 12px 16px; border-radius: 22px; background: var(--panel); }
@@ -615,7 +611,7 @@ button.num.ro.vacio { color: var(--tenue); }
 /* Entrar y salir de editar, abrir un bloque o elegir rutina: la pantalla se transforma. */
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .3s; animation-timing-function: cubic-bezier(.3, .8, .25, 1); }
 #cab h1, .titulo-ed { view-transition-name: titulo; }
-#cab .redondo.mini, #cab .pildora { view-transition-name: accion; }
+#cab .cab-fila > .redondo.mini, #cab .cab-fila > .pildora { view-transition-name: accion; }
 #pie { view-transition-name: pie; }
 #tabs { view-transition-name: tabs; }
 ::view-transition-new(pie):only-child { animation: vt-sube .34s cubic-bezier(.2, .8, .3, 1); }
@@ -666,3 +662,29 @@ button.num.ro.vacio { color: var(--tenue); }
 .reg-fila .circ.ok { background: var(--acento); border-color: var(--acento); color: var(--sobre-acento); }
 .mr-datos b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mr-datos > div { min-width: 0; }
+
+/* ---------- 1.11: editar sin cambiar de tamaño, grupos del día y ajustes compactos ---------- */
+.titulo-ed { margin: 0; padding: 0; border: 0; border-bottom: 1.5px dashed rgba(255, 255, 255, .28); border-radius: 0; background: none; font: 800 2rem/1.1 var(--texto); letter-spacing: -.01em; }
+.titulo-ed:focus { border-color: var(--acento); }
+.pildora.hueco { visibility: hidden; }
+.grp-cab { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; margin: 12px 0 6px; padding: 4px 2px; border: 0; background: none; color: var(--tenue); font-size: .86rem; text-align: left; cursor: pointer; }
+.grp-cab .chev { font-style: normal; font-size: 1.15rem; line-height: 1; transition: transform .25s; }
+.grp-cab.abierto .chev { transform: rotate(90deg); }
+.grp-cab:not(.abierto) { padding: 12px 14px; border-radius: 18px; background: var(--panel); }
+.grupo { padding: 13px 16px; border-radius: 22px; }
+.grupo h2 { margin-bottom: 3px; font-size: 1.02rem; }
+.grupo p { font-size: .82rem; }
+.grupo .btn { min-height: 42px; font-size: .92rem; }
+.grupo .pila > * + * { margin-top: 8px; }
+.pila-g > .grupo + .grupo { margin-top: 10px; }
+.interruptor { padding: 6px 0; font-size: .93rem; }
+.interruptor input { width: 44px; height: 26px; border-radius: 13px; }
+.interruptor input::after { width: 20px; height: 20px; }
+.interruptor input:checked::after { transform: translateX(18px); }
+.grupo .info.chica { width: 22px; height: 22px; font-size: .8rem; }
+.grupo .fila-liga { min-height: 48px; margin-top: 8px; font-size: .95rem; }
+.grupo .fila-liga .ico { width: 32px; height: 32px; }
+#cab .cab-fila { min-height: 46px; }
+#cab .cab-fila > .pildora { min-height: 0; height: 38px; padding: 0 18px; }
+.titulo-ed { height: 2.3rem; box-sizing: border-box; }
+.ej-cab { min-height: 50px; }

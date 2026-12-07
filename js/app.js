@@ -76,7 +76,7 @@
     else { hoja.innerHTML = '<div class="hoja" role="dialog" aria-modal="true">' + html + '</div>'; hoja.hidden = false; deslizarSegs(hoja.firstElementChild, {}); }
     ui.misma = false;
   }
-  function cerrar() { hoja.hidden = true; hoja.innerHTML = ''; ui.pick = null; ui.alConfirmar = null; if (ui.ia && !ui.ia.cargando) ui.ia = null; }
+  function cerrar() { hoja.hidden = true; hoja.innerHTML = ''; ui.pick = null; ui.regEd = null; ui.alConfirmar = null; if (ui.ia && !ui.ia.cargando) ui.ia = null; }
   function cabHoja(titulo, sub) {
     return '<div class="hoja-cab"><div><h2>' + esc(titulo) + '</h2>' + (sub ? '<p class="tenue chico">' + esc(sub) + '</p>' : '') + '</div><button class="cerrar" data-a="cerrar" aria-label="Cerrar">✕</button></div>';
   }
@@ -560,7 +560,7 @@
     if (ed) {
       // Editar sin salir de Hoy: el nombre se escribe arriba y los ejercicios se ordenan con las rayitas.
       if (s.routine.temp) h += '<p class="aviso-sem">Semana cambiada: el lunes vuelve a tu rutina normal.</p>';
-      h += items.length ? '<div class="lista-cab ed"><div><h2>Editando</h2><p class="tenue chico">Toca uno para sus series; arrastra las rayitas para ordenar</p></div></div><div class="tarjeta lista-ej">' + items.map((it, i) => '<div class="fila" data-fila="' + i + '">' + filaItem(it, 'ej-abrir-ed', i) + ASA + '</div>').join('') + '</div>'
+      h += items.length ? '<div class="lista-cab"><div><h2>Ejercicios</h2><p class="tenue chico">' + items.length + ' ejercicios, unos ' + duracion(Gen.minutosDia(items)) + '</p></div><span class="pildora hueco" aria-hidden="true">Iniciar</span></div><div class="tarjeta lista-ej">' + items.map((it, i) => '<div class="fila" data-fila="' + i + '">' + filaItem(it, 'ej-abrir-ed', i) + ASA + '</div>').join('') + '</div><p class="tenue chico" style="margin-top:12px">Toca un ejercicio para cambiar sus series; arrastra las rayitas para ordenarlos.</p>'
         : '<p class="vacio">Este día es de descanso. Agrega un ejercicio para convertirlo en día de entrenamiento.</p>';
       return {
         cab: '<div class="cab-fila"><input class="titulo-ed" data-c="dia-nombre" maxlength="50" value="' + esc(items.length ? dia.nombre : '') + '" placeholder="' + (items.length ? 'Nombre del día' : 'Descanso') + '" aria-label="Nombre de este día"' + (items.length ? '' : ' disabled') + '><button class="pildora" data-a="rut-volver">Listo</button></div>',
@@ -577,8 +577,8 @@
         // Dos entrenamientos en el día: un bloque abierto a la vez; al completar uno se abre el siguiente.
         const guardado = a ? null : reg, completo = k => { const x = hechasDe(items, bl[k].is, guardado); return x.n >= x.t; }, mio = ui.blq && ui.blq.dia === ver ? ui.blq.k : null, cerrados = mio === -1;
         // Abierto: el que tocaste; si ya lo completaste (o no has tocado ninguno), el primero que falte. Tocar el abierto cierra todos.
-        let ab = cerrados ? -1 : mio != null && bl[mio] && !completo(mio) ? mio : bl.findIndex((b, k) => !completo(k));
-        if (!cerrados && ab < 0) ab = mio != null && bl[mio] ? mio : 0;
+        let ab = cerrados ? -1 : mio != null && bl[mio] ? mio : bl.findIndex((b, k) => !completo(k));
+        if (!cerrados && ab < 0) ab = 0;
         ui.blqAb = ab;
         h += bl.map((b, k) => {
           const x = hechasDe(items, b.is, guardado), sub = b.is.map(i => items[i]), fin = x.n >= x.t, pct = x.t ? x.n / x.t : 0, niv = !x.n ? '' : pct < .25 ? ' r' : pct < .75 ? ' a' : ' v';
@@ -601,7 +601,7 @@
   // ---------- Un ejercicio: series, descanso, notas ----------
   function itemActual() { return ui.ej && st().routine ? st().routine.dias[ui.ej.dia].items[ui.ej.i] : null; }
   function copiaItem() { const it = itemActual(), a = st().active; return JSON.stringify({ it, h: a && a.hechos[it.uid] ? a.hechos[it.uid] : null }); }
-  function finEdicion() { const sale = ui.ej.salir; if (sale) ui.ej = null; else { ui.ej.editar = false; ui.ej.rueda = false; ui.ej.copia = null; } render(false, sale ? 'izq' : 'fade'); }
+  function finEdicion() { const sale = ui.ej.salir; if (sale) ui.ej = null; else { ui.ej.editar = false; ui.ej.rueda = false; ui.ej.copia = null; } if (sale) render(false, 'izq'); else suave(() => render(true)); }
   function numeroSerie(se, i) { let n = 0; for (let k = 0; k <= i; k++) if (se[k].tipo !== 'c') n++; return n; }
   function vEjercicio() {
     const x = ui.ej, dia = st().routine.dias[x.dia], it = dia.items[x.i];
@@ -1031,7 +1031,9 @@
       // Si ese día hubo ejercicios de dos rutinas, cada una va en su propio recuadro.
       h += grupos.map(g => {
         const ru = lista.find(x => x.id === g.id);
-        return (lista.length > 1 || grupos.length > 1 ? '<p class="campo-t">Rutina ' + esc(ru ? ru.nombre : 'eliminada') + '</p>' : '') + '<div class="tarjeta lista-ej reg">' + g.ks.map(k => {
+        const conCab = lista.length > 1 || grupos.length > 1, cerrado = conCab && ui.regCerr && ui.regCerr[g.id];
+        if (cerrado) return '<button class="grp-cab" data-a="reg-grp" data-v="' + f + '" data-id="' + esc(g.id) + '" aria-expanded="false"><span>Rutina ' + esc(ru ? ru.nombre : 'eliminada') + ' · ' + g.ks.length + (g.ks.length === 1 ? ' ejercicio' : ' ejercicios') + '</span><i class="chev">›</i></button>';
+        return (conCab ? '<button class="grp-cab abierto" data-a="reg-grp" data-v="' + f + '" data-id="' + esc(g.id) + '" aria-expanded="true"><span>Rutina ' + esc(ru ? ru.nombre : 'eliminada') + '</span><i class="chev">›</i></button>' : '') + '<div class="tarjeta lista-ej reg">' + g.ks.map(k => {
           const it = r.items[k], e = S.ejercicio(it.ex), n = (it.sets || []).length, q = it.plan || n, pct = q ? Math.min(100, Math.round(100 * n / q)) : 0;
           return '<button class="fila" data-a="reg-ej" data-v="' + f + '" data-k="' + k + '">' + miniFoto(e) + '<span class="cuerpo"><b>' + esc(it.nombre || e.nombre) + '</b><span>' + esc(loHecho(it, r)) + '</span></span>' + anillo(pct, pct < 25 ? 'r' : pct < 75 ? 'a' : 'v', true) + '</button>';
         }).join('') + '</div>';
@@ -1058,7 +1060,7 @@
       ui.regEd = { f, k, filas: Array.from({ length: n }, (_, i) => { const g = sets[i], b = base ? base.series[Math.min(i, base.series.length - 1)] : null, ult = sets[sets.length - 1]; return { on: !!g, reps: g ? g.reps : b ? b.reps : ult ? ult.reps : '', kg: g ? g.kg : b ? b.peso || '' : ult ? ult.kg : '' }; }) };
     }
     const fl = ui.regEd.filas, hechas = fl.filter(x => x.on).length;
-    abrir(cabHoja(it.nombre || e.nombre, hechas + ' de ' + fl.length + ' series hechas') +
+    abrir(cabHoja(it.nombre || e.nombre, hechas + ' de ' + fl.length + ' series hechas').replace('data-a="cerrar" aria-label="Cerrar">✕', 'data-a="reg-volver" aria-label="Volver al día">✕') +
       '<div class="reg-ed"><div class="reg-cab"><span></span><span>Repeticiones</span><span>Peso (' + u + ')</span></div>' + fl.map((x, i) =>
         '<div class="reg-fila"><button class="circ' + (x.on ? ' ok' : '') + '" data-a="re-on" data-v="' + i + '" aria-pressed="' + x.on + '" aria-label="Serie ' + (i + 1) + (x.on ? ', hecha' : ', sin hacer') + '">' + (i + 1) + '</button>' +
         '<input data-c="re-reps" data-v="' + i + '" inputmode="numeric" maxlength="8" value="' + esc(x.reps || '') + '" placeholder="–" aria-label="Repeticiones de la serie ' + (i + 1) + '">' +
@@ -1268,7 +1270,9 @@
       if (d.items.length && d.items[d.items.length - 1].b) it.b = d.items[d.items.length - 1].b;
       d.items.push(it); S.tocar('routine'); render(true); ui.misma = true; hojaFecha(f); toast(e.nombre + ' queda en tu rutina');
     },
-    'reg-ej'(el) { ui.regEd = null; hojaRegEj(el.dataset.v, +el.dataset.k); },
+    'reg-ej'(el) { ui.regEd = null; ui.misma = true; hojaRegEj(el.dataset.v, +el.dataset.k); },
+    'reg-volver'() { const f = ui.regEd && ui.regEd.f; ui.regEd = null; if (f) { ui.misma = true; hojaFecha(f); } else cerrar(); },
+    'reg-grp'(el) { ui.regCerr = ui.regCerr || {}; ui.regCerr[el.dataset.id] = !ui.regCerr[el.dataset.id]; ui.misma = true; hojaFecha(el.dataset.v); },
     're-on'(el) { const x = ui.regEd.filas[+el.dataset.v]; x.on = !x.on; ui.misma = true; hojaRegEj(ui.regEd.f, ui.regEd.k); toque(x.on ? 'fuerte' : 'suave'); },
     're-todas'() { const fl = ui.regEd.filas, todas = fl.every(x => x.on); fl.forEach(x => { x.on = !todas; }); ui.misma = true; hojaRegEj(ui.regEd.f, ui.regEd.k); },
     're-ok'() { guardarRegEj(false); toast('Guardado'); },
@@ -1461,7 +1465,7 @@
       const o = c === 'rest' ? $('#t-fila') : vista.querySelector('input[data-c="' + c + '"][data-v="' + v + '"]');
       if (o && c !== 'rest') o.focus(); else if (o) o.scrollIntoView({ block: 'center' });
     },
-    'ej-modo'() { ui.ej.editar = true; ui.ej.rueda = false; ui.ej.copia = copiaItem(); render(); },
+    'ej-modo'() { ui.ej.editar = true; ui.ej.rueda = false; ui.ej.copia = copiaItem(); suave(() => render(true)); },
     'ej-guardar-ed'() { S.tocar('routine'); finEdicion(); toast('Cambios guardados'); },
     'ej-cancelar'() {
       // Deja el ejercicio como estaba antes de tocar "Editar".
@@ -1476,7 +1480,7 @@
       const it = itemActual(), i = +el.dataset.v;
       if (ui.ej.editar) { it.series[i].tipo = it.series[i].tipo === 'c' ? 'n' : 'c'; S.tocar('routine'); render(true); return; }
       const a = sesion(true, ui.ej.dia), h = a.hechos[it.uid] || (a.hechos[it.uid] = []);
-      h[i] = !h[i]; S.guardar(); ui.pop = h[i] ? i : null; render(true); toque(h[i] ? 'fuerte' : 'suave');
+      h[i] = !h[i]; S.guardar(); ui.pop = h[i] ? i : null; if (h[i]) ui.blq = null; render(true); toque(h[i] ? 'fuerte' : 'suave');
       if (h[i] && st().settings.autoDescanso && it.rest > 0) iniciarTimer(it.rest, 'Sigue: ' + S.ejercicio(it.ex).nombre);
     },
     'se-agregar'() {
@@ -1497,7 +1501,7 @@
       A.preparar(); A.permiso();
       // Iniciar el descanso da por hecha la siguiente serie pendiente, en orden.
       const a = sesion(true, ui.ej.dia), h = a.hechos[it.uid] || (a.hechos[it.uid] = []), i = it.series.findIndex((x, k) => !h[k]);
-      if (i >= 0) { h[i] = true; S.guardar(); ui.pop = i; render(true); toque('fuerte'); }
+      if (i >= 0) { h[i] = true; S.guardar(); ui.pop = i; ui.blq = null; render(true); toque('fuerte'); }
       iniciarTimer(it.rest, 'Sigue: ' + S.ejercicio(it.ex).nombre);
     },
     't-rueda'() { ui.ej.rueda = !ui.ej.rueda; render(true); },
@@ -1593,7 +1597,7 @@
 
     // Calendario
     'cal-mes'(el) { const h = new Date(), m = ui.mes || { y: h.getFullYear(), m: h.getMonth() }, d = new Date(m.y, m.m + (+el.dataset.v), 1); ui.mes = { y: d.getFullYear(), m: d.getMonth() }; render(false, +el.dataset.v > 0 ? 'der' : 'izq'); },
-    'cal-dia'(el) { hojaFecha(el.dataset.v); },
+    'cal-dia'(el) { ui.regCerr = {}; ui.regEd = null; hojaFecha(el.dataset.v); },
     'cal-borrar'(el) { const f = el.dataset.v; confirmar('¿Marcar como no entrenado?', 'Se quita la marca de ese día y las series que registraste ahí.', 'Quitar la marca', () => { st().logs[f] = { fecha: f, borrado: true, updatedAt: Date.now() }; S.tocar('logs'); render(true); toast('Día desmarcado'); }, true); },
 
     // Ajustes
@@ -1635,7 +1639,7 @@
     // El toque que suelta una pulsación larga no cuenta como otro toque.
     if (largo && largo.listo) { const reciente = !largo.suelta || Date.now() - largo.suelta < 450; largo = null; if (reciente) return; }
     const menu = $('#menu'); if (menu) menu.remove();
-    if (ev.target === hoja) { cerrar(); return; }
+    if (ev.target === hoja) { if (ui.regEd) acciones['reg-volver'](); else cerrar(); return; }
     const el = ev.target.closest('[data-a]');
     if (!el || el.disabled) return;
     const f = acciones[el.dataset.a];
