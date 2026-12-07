@@ -17,11 +17,11 @@
       "screenshots": [],
       "versions": [
         {
-          "version": "1.7.1",
+          "version": "1.8.0",
           "date": "2026-12-06",
-          "localizedDescription": "Nombre e icono nuevos. La semana ahora vive en Hoy: los días se rellenan al completarlos. Calendario con cumplimiento del mes y más datos. Mapa de músculos trabajados en Progreso.",
+          "localizedDescription": "Editar el día sin salir de Hoy, menú del día, mover entrenamientos a otro día (solo esta semana o siempre), bloques cuando juntas dos, colores según lo que completaste y hoja del día nueva en el calendario.",
           "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/ios/MiGym.ipa",
-          "size": 8719845,
+          "size": 8725886,
           "minOSVersion": "14.0"
         }
       ],
