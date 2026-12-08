@@ -17,11 +17,11 @@
       "screenshots": [],
       "versions": [
         {
-          "version": "1.13.0",
+          "version": "1.14.0",
           "date": "2026-12-07",
-          "localizedDescription": "Las notas solo se escriben en Editar y quedan a la vista cuando sale el teclado. Más y menos cambian de uno en uno.",
+          "localizedDescription": "Al importar y exportar la rutina como texto también van las notas de cada ejercicio.",
           "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/ios/MiGym.ipa",
-          "size": 8732667,
+          "size": 8732812,
           "minOSVersion": "14.0"
         }
       ],
