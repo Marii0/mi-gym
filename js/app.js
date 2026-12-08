@@ -1134,6 +1134,7 @@
         if (pesos.length) t += ', ' + (igual(pesos) && pesos.length === n.length ? pesos[0] : pesos.join('/')) + ' ' + uni(it);
         if (it.rest) t += ', descanso ' + reloj(it.rest).replace(/^0/, '');
         if (c) t += ', ' + c + ' de calentamiento';
+        if (it.nota && it.nota.trim()) t += ', nota: ' + it.nota.trim().replace(/\s*\n\s*/g, ' / ');
         l.push(t);
       });
       l.push('');
@@ -1157,14 +1158,16 @@
       if (md) { d = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'].indexOf(sinAcentos(md[1])) + 1; dias[d] = { nombre: md[2].trim() || DIAS[d - 1], items: [] }; return; }
       const me = /^(?:\d+[.)]\s*|[-•*]\s*)?([^:]+?)(?::\s*(.*))?$/.exec(t);
       if (!d || !me || !me[1].trim()) return;
-      const nombre = me[1].trim(), resto = me[2] || '', clave = sinAcentos(nombre);
+      // Al final de la linea puede venir una nota; se separa antes de leer series y pesos para que sus numeros no se confundan.
+      let resto = me[2] || ''; const mn = /(?:^|,\s*)notas?:\s*(.*)$/i.exec(resto); if (mn) resto = resto.slice(0, mn.index);
+      const nombre = me[1].trim(), clave = sinAcentos(nombre);
       let e = todos.find(x => sinAcentos(x.nombre) === clave) || todos.find(x => sinAcentos(x.nombre).indexOf(clave) >= 0 || clave.indexOf(sinAcentos(x.nombre)) >= 0);
       if (!e) { e = { id: 'p' + Date.now().toString(36) + (nuevos++), nombre, grupo: 'otro', tips: [], tipo: 'i', foto: '', propio: true }; s.custom.items.push(e); todos.push(e); }
       const sx = /(\d+)\s*(?:x|×|series?\s*(?:de|,)?)\s*(\d+(?:\s*-\s*\d+)?(?:\s*(?:min|s|seg))?)/i.exec(resto), lista = !sx && /^\s*(\d+(?:\s*,\s*\d+)+)/.exec(resto);
       const mp = /(\d+(?:[.,]\d+)?(?:\/\d+(?:[.,]\d+)?)*)\s*(lbs?|kg|kilos?|libras?)/i.exec(resto), mr = /descanso\s*(\d+):(\d{2})/i.exec(resto) || /descanso\s*(\d+)\s*(s|seg|min)/i.exec(resto), mc = /(\d+)\s*de\s*calentamiento/i.exec(resto), mt = /^\s*(\d+\s*min)/i.exec(resto);
       const reps = lista ? lista[1].split(',').map(x => x.trim()) : sx ? Array(Math.min(12, +sx[1])).fill(sx[2].replace(/\s+/g, ' ').replace(/^(\d+)\s*-\s*(\d+)$/, '$2')) : mt ? [mt[1]] : ['10', '10', '10'];
       const pesos = mp ? mp[1].replace(/,/g, '.').split('/') : [];
-      const it = { uid: Gen.uid(), ex: e.id, rest: mr ? (mr[2] && /^\d{2}$/.test(mr[2]) ? +mr[1] * 60 + +mr[2] : /min/i.test(mr[2]) ? +mr[1] * 60 : +mr[1]) : (mt ? 0 : 90), nota: '', series: [] };
+      const it = { uid: Gen.uid(), ex: e.id, rest: mr ? (mr[2] && /^\d{2}$/.test(mr[2]) ? +mr[1] * 60 + +mr[2] : /min/i.test(mr[2]) ? +mr[1] * 60 : +mr[1]) : (mt ? 0 : 90), nota: mn ? mn[1].trim().slice(0, 300) : '', series: [] };
       if (mp) it.u = /^k/i.test(mp[2]) ? 'kg' : 'lb';
       for (let k = 0; k < (mc ? Math.min(4, +mc[1]) : 0); k++) it.series.push({ reps: reps[0], peso: '', tipo: 'c' });
       reps.forEach((r, k) => it.series.push({ reps: r, peso: pesos.length ? (pesos[k] || pesos[pesos.length - 1]) : '', tipo: 'n' }));
