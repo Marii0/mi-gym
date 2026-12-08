@@ -711,3 +711,16 @@ button.num.ro.vacio { color: var(--tenue); }
 /* ---------- 1.13: notas de solo lectura fuera de Editar ---------- */
 p.notas.lectura { min-height: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 p.notas.lectura.vacia { color: var(--tenue); font-size: .9rem; }
+
+/* ---------- 1.15: deslizar una fila para reemplazar o eliminar ---------- */
+.lista-ej .fila.desl { display: block; padding: 0; overflow: hidden; touch-action: pan-y; }
+.fila-cont { position: relative; z-index: 1; display: flex; align-items: center; gap: 4px; padding: 10px 0; background: var(--panel); transition: transform .3s cubic-bezier(.3, .8, .25, 1); }
+.fila.desl.jala .fila-cont { transition: none; }
+.fila-cont .fila-in { flex: 1; min-width: 0; }
+.fila-acc { position: absolute; top: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 4px; }
+.fila-acc button { width: 72px; padding: 0; border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: .68rem; color: var(--tenue); cursor: pointer; }
+.fila-acc i { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: var(--panel2); transition: transform .2s; }
+.fila-acc button:active i { transform: scale(.9); }
+.fila-acc svg { width: 20px; height: 20px; fill: none; stroke: var(--tiza); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.fila-acc .rojo i { background: var(--rojo); }
+.fila-acc .rojo svg { stroke: #fff; }
