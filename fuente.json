@@ -17,11 +17,11 @@
       "screenshots": [],
       "versions": [
         {
-          "version": "1.15.0",
+          "version": "1.16.0",
           "date": "2026-12-07",
-          "localizedDescription": "En modo editar, desliza un ejercicio hacia la izquierda para reemplazarlo o eliminarlo. Ya puedes quedarte sin rutinas. Importar por texto reemplaza toda la rutina en uso.",
+          "localizedDescription": "Cardio con tiempo fijo en minutos y distancia en millas o kilómetros (se elige en Ajustes). Dibujos nuevos de remo en máquina y press de hombro con mancuernas.",
           "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/ios/MiGym.ipa",
-          "size": 8734223,
+          "size": 8851985,
           "minOSVersion": "14.0"
         }
       ],
