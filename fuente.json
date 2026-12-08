@@ -17,11 +17,11 @@
       "screenshots": [],
       "versions": [
         {
-          "version": "1.14.0",
+          "version": "1.15.0",
           "date": "2026-12-07",
-          "localizedDescription": "Al importar y exportar la rutina como texto también van las notas de cada ejercicio.",
+          "localizedDescription": "En modo editar, desliza un ejercicio hacia la izquierda para reemplazarlo o eliminarlo. Ya puedes quedarte sin rutinas. Importar por texto reemplaza toda la rutina en uso.",
           "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/ios/MiGym.ipa",
-          "size": 8732812,
+          "size": 8734223,
           "minOSVersion": "14.0"
         }
       ],
