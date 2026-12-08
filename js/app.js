@@ -19,6 +19,17 @@
   function unidad() { return st().settings.unidad === 'kg' ? 'kg' : 'lb'; }
   // Cada ejercicio puede ir en libras o kilos; si no se ha elegido, usa la unidad de Ajustes.
   function uni(it) { return it && (it.u === 'kg' || it.u === 'lb') ? it.u : unidad(); }
+  // Cardio: el tiempo siempre va en minutos y la distancia en millas o kilómetros, según Ajustes.
+  function distancia() { const d = st().settings.distancia; return d === 'km' || d === 'mi' ? d : unidad() === 'kg' ? 'km' : 'mi'; }
+  function minDe(reps) { const m = /(\d+(?:[.,]\d+)?)\s*(s|seg)?/.exec(reps || ''); if (!m) return ''; const n = parseFloat(m[1].replace(',', '.')); return String(m[2] ? Math.round(n / 6) / 10 : n); }
+  // Una serie de la rutina, tal como se guarda en el registro del día.
+  function serieReg(x) { const o = { kg: x.peso || '', reps: x.reps || '', tipo: x.tipo }; if (x.dist) o.dist = x.dist; return o; }
+  // Al cambiar entre millas y kilómetros se convierten las distancias de las rutinas; lo ya registrado guarda su propia unidad.
+  function convertirDist(de, a) {
+    const k = de === a ? 1 : a === 'km' ? 1.609344 : 1 / 1.609344, s = st();
+    const pasa = r => { if (!r) return; [r.dias, r.temp && r.temp.dias].forEach(ds => { if (ds) Object.keys(ds).forEach(d => (ds[d].items || []).forEach(it => it.series.forEach(x => { if (x.dist) x.dist = String(Math.round(P.num(x.dist) * k * 100) / 100); }))); }); };
+    pasa(s.routine); s.rutinas.lista.forEach(e => pasa(e.guardada && e.guardada.routine));
+  }
   function hace(ts) {
     const m = Math.round((Date.now() - ts) / 60000);
     if (m < 1) return 'hace un momento';
@@ -40,7 +51,7 @@
   function resumenItem(it) {
     const se = it.series || [], n = se.filter(x => x.tipo !== 'c').length || se.length;
     if (!se.length) return 'Sin series';
-    if (porTiempo(se[0].reps)) return (se.length > 1 ? se.length + ' × ' : '') + se[0].reps;
+    if (porTiempo(se[0].reps)) return (se.length > 1 ? se.length + ' × ' : '') + se[0].reps + (se[0].dist ? ', ' + se[0].dist + ' ' + distancia() : '');
     const reps = se.map(x => x.reps).filter(Boolean), pesos = se.map(x => x.peso).filter(Boolean);
     const igual = a => a.every(x => x === a[0]);
     let t = n + (n === 1 ? ' serie' : ' series');
@@ -364,9 +375,9 @@
     if (!a) return;
     const items = []; let seg = 0, n = 0;
     Object.keys(s.routine.dias).forEach(d => s.routine.dias[d].items.forEach(it => {
-      const h = a.hechos[it.uid] || [], sets = it.series.filter((x, i) => h[i]).map(x => ({ kg: x.peso || '', reps: x.reps || '', tipo: x.tipo })), delDia = +d === +a.dia;
+      const h = a.hechos[it.uid] || [], sets = it.series.filter((x, i) => h[i]).map(serieReg), delDia = +d === +a.dia;
       // Los ejercicios del día se guardan aunque no se hayan hecho, para saber qué tanto se completó.
-      if (sets.length || delDia) items.push({ rid: s.rutinas.actual, uid: it.uid, ex: it.ex, nombre: S.ejercicio(it.ex).nombre, u: uni(it), plan: delDia ? it.series.length : sets.length, sets });
+      if (sets.length || delDia) items.push({ rid: s.rutinas.actual, uid: it.uid, ex: it.ex, nombre: S.ejercicio(it.ex).nombre, u: uni(it), ud: distancia(), plan: delDia ? it.series.length : sets.length, sets });
       n += sets.length;
       // Minutos: solo cuentan los ejercicios con todas sus series hechas (tiempo estimado, con descansos).
       if (sets.length && sets.length >= it.series.length) seg += Gen.minutosItem(it) * 60;
@@ -626,15 +637,19 @@
     const e = S.ejercicio(it.ex), ed = x.editar, cardio = e.tipo === 'k', a = st().active;
     let h = '<section class="ej' + (ed ? ' editando' : '') + '"><div class="ej-img">' + fotoGrande(e) + G.Musculos.figura(e) + '</div>' +
       '<div class="ej-titulo"><h1>' + esc(e.nombre) + '</h1><button class="info" data-a="ej-info" aria-label="Cómo se hace">i</button></div>';
-    h += '<h2 class="sub-t">Series</h2><div class="tarjeta' + (cardio ? ' sin-peso' : '') + '"><div class="st-cab"><span></span><span>' + (cardio ? 'Tiempo' : 'Repeticiones') + '</span>' + (cardio ? '<span></span>' : '<button class="st-uni" data-a="ej-unidad" aria-label="Cambiar entre libras y kilos">Peso (<b>' + uni(it) + '</b>)</button>') + (ed ? '<span></span>' : '') + '</div>';
+    h += '<h2 class="sub-t">Series</h2><div class="tarjeta' + (cardio ? ' cardio' : '') + '"><div class="st-cab"><span></span><span>' + (cardio ? 'Tiempo (min)' : 'Repeticiones') + '</span>' + (cardio ? '<span>Distancia (' + distancia() + ')</span>' : '<button class="st-uni" data-a="ej-unidad" aria-label="Cambiar entre libras y kilos">Peso (<b>' + uni(it) + '</b>)</button>') + (ed ? '<span></span>' : '') + '</div>';
     h += it.series.map((se, i) => {
       const ok = hecho(it.uid, i), texto = !/^\d*$/.test(se.reps || '');
       return '<div class="st-fila' + (ok && !ed ? ' hecha' : '') + (se.tipo === 'c' ? ' cal' : '') + '" data-fila="' + i + '"><span class="st-izq">' +
         (ed ? '<button class="menos" data-a="se-quitar" data-v="' + i + '" aria-label="Quitar serie">−</button>' : '') +
         '<button class="circ' + (se.tipo === 'c' ? ' cal' : '') + (ok && !ed ? ' ok' : '') + (ui.pop === i ? ' pop' : '') + '" data-a="se-circ" data-v="' + i + '" aria-label="' + (ed ? 'Cambiar tipo de serie' : 'Marcar serie') + '">' + (se.tipo === 'c' ? 'C' : numeroSerie(it.series, i)) + '</button></span>' +
-        (ed ? '<input class="num' + (texto && String(se.reps).length > 7 ? ' txt' : '') + '" data-c="se-reps" data-v="' + i + '" value="' + esc(se.reps) + '" ' + (texto ? '' : 'inputmode="none" data-tec="1"') + ' aria-label="Repeticiones">'
+        (cardio ? (ed ? '<input class="num" data-c="se-min" data-v="' + i + '" value="' + esc(minDe(se.reps)) + '" inputmode="none" data-tec="1" placeholder="–" aria-label="Minutos">'
+            : '<button class="num ro' + (minDe(se.reps) ? '' : ' vacio') + '" data-a="num-editar" data-c="se-min" data-v="' + i + '" aria-label="Minutos">' + esc(minDe(se.reps) || '–') + '</button>')
+          : ed ? '<input class="num' + (texto && String(se.reps).length > 7 ? ' txt' : '') + '" data-c="se-reps" data-v="' + i + '" value="' + esc(se.reps) + '" ' + (texto ? '' : 'inputmode="none" data-tec="1"') + ' aria-label="Repeticiones">'
           : '<button class="num ro' + (texto && String(se.reps).length > 7 ? ' txt' : '') + '" data-a="num-editar" data-c="se-reps" data-v="' + i + '" aria-label="Repeticiones">' + esc(se.reps || '–') + '</button>') +
-        (cardio ? '<span></span>' : ed ? '<input class="num" data-c="se-peso" data-v="' + i + '" value="' + esc(se.peso) + '" inputmode="none" data-tec="1" placeholder="–" aria-label="Peso">'
+        (cardio ? (ed ? '<input class="num" data-c="se-dist" data-v="' + i + '" value="' + esc(se.dist || '') + '" inputmode="none" data-tec="1" placeholder="–" aria-label="Distancia">'
+            : '<button class="num ro' + (se.dist ? '' : ' vacio') + '" data-a="num-editar" data-c="se-dist" data-v="' + i + '" aria-label="Distancia">' + esc(se.dist || '–') + '</button>')
+          : ed ? '<input class="num" data-c="se-peso" data-v="' + i + '" value="' + esc(se.peso) + '" inputmode="none" data-tec="1" placeholder="–" aria-label="Peso">'
           : '<button class="num ro' + (se.peso ? '' : ' vacio') + '" data-a="num-editar" data-c="se-peso" data-v="' + i + '" aria-label="Peso">' + esc(se.peso || '–') + '</button>') +
         (ed ? '<button class="asa" data-arr="serie" aria-label="Mantén y arrastra para cambiar el orden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14M5 12h14M5 16h14"/></svg></button>' : '') + '</div>';
     }).join('');
@@ -902,7 +917,7 @@
       (METS.length > 1 ? '<div class="seg ancho graf-met">' + METS.map(m => '<button data-a="pe-met" data-v="' + m[0] + '" aria-pressed="' + (m[0] === met) + '">' + m[1] + '</button>').join('') + '</div>' : '') +
       '<div class="tarjeta graf"><p class="g-lect"><b class="g-n">' + fin.n + '</b> <span class="g-u">' + fin.u + '</span><span class="g-t">' + fin.t + '</span></p>' + P.linea(datos, { sel: datos.length - 1, titulo: METS.find(m => m[0] === met)[1] + ' de ' + e.nombre }) + '</div>' +
       (met === 'vol' ? '<p class="tenue chico" style="margin-top:8px">Volumen: peso × repeticiones, sumando todas las series del día.</p>' : '') +
-      '<h3 class="pick-t">Historial</h3><div class="lista">' + h.slice(0, 30).map(r => '<div class="fila"><span class="cuerpo"><b>' + fechaLarga(r.fecha) + '</b><span>' + r.sets.map(x => esc((x.kg ? x.kg + ' ' + (r.u || unidad()) + ' × ' : '') + (x.reps || '✓'))).join(', ') + '</span></span></div>').join('') + '</div>');
+      '<h3 class="pick-t">Historial</h3><div class="lista">' + h.slice(0, 30).map(r => '<div class="fila"><span class="cuerpo"><b>' + fechaLarga(r.fecha) + '</b><span>' + r.sets.map(x => esc((x.kg ? x.kg + ' ' + (r.u || unidad()) + ' × ' : '') + (x.reps || '✓') + (x.dist ? ', ' + x.dist + ' ' + (r.ud || distancia()) : ''))).join(', ') + '</span></span></div>').join('') + '</div>');
   }
 
   // ---------- Progreso general ----------
@@ -1020,24 +1035,24 @@
   }
   // "4 series de 8 rep con 60 lb", "1 de 4 series de 8 rep" o, si cambiaron, la lista de cada serie.
   function loHecho(it, r) {
-    const sets = it.sets || [], n = sets.length, plan = it.plan || n, u = it.u || r.u || 'kg';
+    const sets = it.sets || [], n = sets.length, plan = it.plan || n, u = it.u || r.u || 'kg', ud = it.ud || distancia();
     if (!n) return 'No lo hiciste';
-    const igual = sets.every(x => (x.reps || '') === (sets[0].reps || '') && (x.kg || '') === (sets[0].kg || ''));
+    const igual = sets.every(x => (x.reps || '') === (sets[0].reps || '') && (x.kg || '') === (sets[0].kg || '') && (x.dist || '') === (sets[0].dist || ''));
     const rep = x => !x.reps ? '' : P.soloNumero(x.reps) ? x.reps + ' rep' : x.reps;
     const cuantas = n < plan ? n + ' de ' + plan + ' series' : n + (n === 1 ? ' serie' : ' series');
-    if (igual) return cuantas + (rep(sets[0]) ? ' de ' + rep(sets[0]) : '') + (sets[0].kg ? ' con ' + sets[0].kg + ' ' + u : '');
-    return cuantas + ': ' + sets.map(x => (x.kg ? x.kg + ' ' + u + ' × ' : '') + (x.reps || '✓')).join(', ');
+    if (igual) return cuantas + (rep(sets[0]) ? ' de ' + rep(sets[0]) : '') + (sets[0].kg ? ' con ' + sets[0].kg + ' ' + u : '') + (sets[0].dist ? ', ' + sets[0].dist + ' ' + ud : '');
+    return cuantas + ': ' + sets.map(x => (x.kg ? x.kg + ' ' + u + ' × ' : '') + (x.reps || '✓') + (x.dist ? ' en ' + x.dist + ' ' + ud : '')).join(', ');
   }
   function registrarDia(f, d) {
     const s = st(), dia = s.routine.dias[d];
-    const items = dia.items.map(it => ({ rid: s.rutinas.actual, uid: it.uid, ex: it.ex, nombre: S.ejercicio(it.ex).nombre, u: uni(it), plan: it.series.length, sets: it.series.map(x => ({ kg: x.peso || '', reps: x.reps || '', tipo: x.tipo })) })), t = totalesReg(items);
+    const items = dia.items.map(it => ({ rid: s.rutinas.actual, uid: it.uid, ex: it.ex, nombre: S.ejercicio(it.ex).nombre, u: uni(it), ud: distancia(), plan: it.series.length, sets: it.series.map(serieReg) })), t = totalesReg(items);
     s.logs[f] = { fecha: f, rid: s.rutinas.actual, nombre: dia.items.length ? dia.nombre : 'Entrenamiento', u: unidad(), min: Gen.minutosDia(dia.items), items, plan: t.plan, hechas: t.hechas, updatedAt: Date.now() };
     S.tocar('logs');
   }
   function agregarAlRegistro(f, id) {
     const s = st(), e = S.ejercicio(id), it = Gen.nuevoItem(e, s.profile.encuesta, 0), r = registro(f) || { fecha: f, rid: s.rutinas.actual, nombre: 'Entrenamiento', u: unidad(), min: 0, items: [], plan: 0 }, nuevo = !registro(f);
     if (e.tipo === 'k') it.series = [{ reps: '15 min', peso: '', tipo: 'n' }];
-    r.items = (r.items || []).concat([{ rid: s.rutinas.actual, ex: id, nombre: e.nombre, u: unidad(), plan: it.series.length, sets: it.series.map(x => ({ kg: '', reps: x.reps || '', tipo: x.tipo })) }]);
+    r.items = (r.items || []).concat([{ rid: s.rutinas.actual, ex: id, nombre: e.nombre, u: unidad(), ud: distancia(), plan: it.series.length, sets: it.series.map(x => ({ kg: '', reps: x.reps || '', tipo: x.tipo })) }]);
     if (nuevo || r.plan) { const t = totalesReg(r.items); r.plan = t.plan; r.hechas = t.hechas; }
     r.min = Math.round((r.min || 0) + Gen.minutosItem(it)); r.updatedAt = Date.now(); s.logs[f] = r; S.tocar('logs');
   }
@@ -1073,25 +1088,29 @@
   }
   // Un ejercicio de un día ya guardado: se marcan sus series y se corrigen repeticiones y peso.
   function hojaRegEj(f, k) {
-    const r = registro(f), it = r.items[k], e = S.ejercicio(it.ex), u = it.u || r.u || unidad();
+    const r = registro(f), it = r.items[k], e = S.ejercicio(it.ex), u = it.u || r.u || unidad(), cardio = e.tipo === 'k', ud = it.ud || distancia();
     if (!ui.regEd || ui.regEd.f !== f || ui.regEd.k !== k) {
       let base = null; const dias = st().routine.dias;
       Object.keys(dias).forEach(d => dias[d].items.forEach(x => { if (it.uid ? x.uid === it.uid : x.ex === it.ex) base = base || x; }));
       const sets = it.sets || [], n = Math.max(it.plan || 0, sets.length, 1);
-      ui.regEd = { f, k, filas: Array.from({ length: n }, (_, i) => { const g = sets[i], b = base ? base.series[Math.min(i, base.series.length - 1)] : null, ult = sets[sets.length - 1]; return { on: !!g, reps: g ? g.reps : b ? b.reps : ult ? ult.reps : '', kg: g ? g.kg : b ? b.peso || '' : ult ? ult.kg : '' }; }) };
+      ui.regEd = { f, k, cardio, filas: Array.from({ length: n }, (_, i) => { const g = sets[i], b = base ? base.series[Math.min(i, base.series.length - 1)] : null, ult = sets[sets.length - 1], reps = g ? g.reps : b ? b.reps : ult ? ult.reps : ''; return cardio ? { on: !!g, reps: minDe(reps), kg: g ? g.dist || '' : b && ud === distancia() ? b.dist || '' : '' } : { on: !!g, reps, kg: g ? g.kg : b ? b.peso || '' : ult ? ult.kg : '' }; }) };
     }
     const fl = ui.regEd.filas, hechas = fl.filter(x => x.on).length;
     abrir2(cabHoja(it.nombre || e.nombre, hechas + ' de ' + fl.length + ' series hechas').replace('data-a="cerrar" aria-label="Cerrar">✕', 'data-a="reg-volver" aria-label="Volver al día">✕') +
-      '<div class="reg-ed"><div class="reg-cab"><span></span><span>Repeticiones</span><span>Peso (' + u + ')</span></div>' + fl.map((x, i) =>
+      '<div class="reg-ed"><div class="reg-cab"><span></span><span>' + (cardio ? 'Tiempo (min)' : 'Repeticiones') + '</span><span>' + (cardio ? 'Distancia (' + ud + ')' : 'Peso (' + u + ')') + '</span></div>' + fl.map((x, i) =>
         '<div class="reg-fila"><button class="circ' + (x.on ? ' ok' : '') + '" data-a="re-on" data-v="' + i + '" aria-pressed="' + x.on + '" aria-label="Serie ' + (i + 1) + (x.on ? ', hecha' : ', sin hacer') + '">' + (i + 1) + '</button>' +
-        '<input data-c="re-reps" data-v="' + i + '" inputmode="numeric" maxlength="8" value="' + esc(x.reps || '') + '" placeholder="–" aria-label="Repeticiones de la serie ' + (i + 1) + '">' +
-        '<input data-c="re-kg" data-v="' + i + '" inputmode="decimal" maxlength="7" value="' + esc(x.kg || '') + '" placeholder="–" aria-label="Peso de la serie ' + (i + 1) + '"></div>').join('') + '</div>' +
+        '<input data-c="re-reps" data-v="' + i + '" inputmode="numeric" maxlength="' + (cardio ? 4 : 8) + '" value="' + esc(x.reps || '') + '" placeholder="–" aria-label="' + (cardio ? 'Minutos' : 'Repeticiones') + ' de la serie ' + (i + 1) + '">' +
+        '<input data-c="re-kg" data-v="' + i + '" inputmode="decimal" maxlength="7" value="' + esc(x.kg || '') + '" placeholder="–" aria-label="' + (cardio ? 'Distancia' : 'Peso') + ' de la serie ' + (i + 1) + '"></div>').join('') + '</div>' +
       '<div class="pila" style="margin-top:16px"><button class="btn" data-a="re-todas">' + (hechas === fl.length ? 'Desmarcar todas' : 'Marcar todas') + '</button><button class="btn primario" data-a="re-ok">Guardar</button><button class="btn peligro" data-a="re-quitar">Quitar de este día</button></div>');
   }
   function guardarRegEj(quitar) {
     const x = ui.regEd, r = registro(x.f), it = r.items[x.k];
     if (quitar) r.items.splice(x.k, 1);
-    else { it.sets = x.filas.filter(y => y.on).map(y => ({ kg: String(y.kg || '').trim().replace(',', '.'), reps: String(y.reps || '').trim(), tipo: 'n' })); it.plan = x.filas.length; }
+    else if (x.cardio) {
+      // Cardio: el primer número son minutos y el segundo la distancia.
+      it.sets = x.filas.filter(y => y.on).map(y => { const m = minDe(String(y.reps || '')), d = String(y.kg || '').trim().replace(',', '.'), o = { kg: '', reps: m ? m + ' min' : '', tipo: 'n' }; if (P.num(d)) o.dist = d; return o; });
+      it.plan = x.filas.length; it.ud = it.ud || distancia();
+    } else { it.sets = x.filas.filter(y => y.on).map(y => ({ kg: String(y.kg || '').trim().replace(',', '.'), reps: String(y.reps || '').trim(), tipo: 'n' })); it.plan = x.filas.length; }
     const t = totalesReg(r.items); r.plan = t.plan; r.hechas = t.hechas; r.updatedAt = Date.now();
     S.tocar('logs'); ui.regEd = null; cerrar2(); render(true); ui.misma = true; hojaFecha(x.f);
   }
@@ -1113,6 +1132,7 @@
       html: '<div class="pila-g">' +
         '<section class="grupo sin-linea"><h2>' + esc(p.nombre) + '</h2><p>' + plan + '</p><div style="margin-top:12px"><button class="btn" data-a="aj-encuesta">' + (p.plan && p.plan.manual ? 'Hacer la encuesta' : 'Volver a hacer la encuesta') + '</button></div></section>' +
         '<section class="grupo"><h2>Entrenamiento</h2><div class="interruptor"><span>Unidad de peso</span><button type="button" class="info chica" data-a="aj-info" data-n="Unidad de peso" data-t="Es la unidad para los ejercicios nuevos. En cada ejercicio la cambias tocando Peso (lb) o Peso (kg)" aria-label="Qué hace">i</button><span class="seg"><button data-a="aj-unidad" data-v="lb" aria-pressed="' + (u === 'lb') + '">lb</button><button data-a="aj-unidad" data-v="kg" aria-pressed="' + (u === 'kg') + '">kg</button></span></div>' +
+        '<div class="interruptor"><span>Unidad de distancia</span><button type="button" class="info chica" data-a="aj-info" data-n="Unidad de distancia" data-t="Para el cardio: millas o kilómetros. Al cambiarla, las distancias de tus rutinas se convierten solas" aria-label="Qué hace">i</button><span class="seg"><button data-a="aj-dist" data-v="mi" aria-pressed="' + (distancia() === 'mi') + '">mi</button><button data-a="aj-dist" data-v="km" aria-pressed="' + (distancia() === 'km') + '">km</button></span></div>' +
         interruptor('autoDescanso', 'Iniciar el descanso al marcar una serie', 'Si lo apagas, el descanso solo empieza cuando tocas Iniciar') + '</section>' +
         '<section class="grupo"><h2>Rutina con IA</h2><p>' + (IA.listo() ? 'Conectada con ' + IA.PROVEEDORES[IA.config().proveedor].nombre + '.' : 'Opcional. Toca la estrellita en la pantalla Rutina para armar o ajustar tu semana con Gemini (gratis) o Claude.') + '</p><div style="margin-top:12px"><button class="btn" data-a="ia-config-aj">' + (IA.listo() ? 'Cambiar clave o servicio' : 'Configurar la IA') + '</button></div></section>' +
         '<section class="grupo"><h2>Google Drive</h2>' + drive + '</section>' +
@@ -1137,6 +1157,7 @@
         const igual = t => t.every(x => x === t[0]);
         let t = (k + 1) + '. ' + e.nombre + ': ' + (reps.length ? (igual(reps) ? n.length + ' x ' + reps[0] : reps.join(', ')) : '');
         if (pesos.length) t += ', ' + (igual(pesos) && pesos.length === n.length ? pesos[0] : pesos.join('/')) + ' ' + uni(it);
+        const dists = n.map(x => x.dist).filter(Boolean); if (dists.length) t += ', ' + (igual(dists) ? dists[0] : dists.join('/')) + ' ' + distancia();
         if (it.rest) t += ', descanso ' + reloj(it.rest).replace(/^0/, '');
         if (c) t += ', ' + c + ' de calentamiento';
         if (it.nota && it.nota.trim()) t += ', nota: ' + it.nota.trim().replace(/\s*\n\s*/g, ' / ');
@@ -1169,13 +1190,15 @@
       let e = todos.find(x => sinAcentos(x.nombre) === clave) || todos.find(x => sinAcentos(x.nombre).indexOf(clave) >= 0 || clave.indexOf(sinAcentos(x.nombre)) >= 0);
       if (!e) { e = { id: 'p' + Date.now().toString(36) + (nuevos++), nombre, grupo: 'otro', tips: [], tipo: 'i', foto: '', propio: true }; s.custom.items.push(e); todos.push(e); }
       const sx = /(\d+)\s*(?:x|×|series?\s*(?:de|,)?)\s*(\d+(?:\s*-\s*\d+)?(?:\s*(?:min|s|seg))?)/i.exec(resto), lista = !sx && /^\s*(\d+(?:\s*,\s*\d+)+)/.exec(resto);
-      const mp = /(\d+(?:[.,]\d+)?(?:\/\d+(?:[.,]\d+)?)*)\s*(lbs?|kg|kilos?|libras?)/i.exec(resto), mr = /descanso\s*(\d+):(\d{2})/i.exec(resto) || /descanso\s*(\d+)\s*(s|seg|min)/i.exec(resto), mc = /(\d+)\s*de\s*calentamiento/i.exec(resto), mt = /^\s*(\d+\s*min)/i.exec(resto);
+      const mp = /(\d+(?:[.,]\d+)?(?:\/\d+(?:[.,]\d+)?)*)\s*(lbs?|kg|kilos?|libras?)(?![a-zó])/i.exec(resto), mdi = /(\d+(?:[.,]\d+)?(?:\/\d+(?:[.,]\d+)?)*)\s*(mi|millas?|km|kil[oó]metros?)(?![a-zó])/i.exec(resto), mr = /descanso\s*(\d+):(\d{2})/i.exec(resto) || /descanso\s*(\d+)\s*(s|seg|min)/i.exec(resto), mc = /(\d+)\s*de\s*calentamiento/i.exec(resto), mt = /^\s*(\d+\s*min)/i.exec(resto);
       const reps = lista ? lista[1].split(',').map(x => x.trim()) : sx ? Array(Math.min(12, +sx[1])).fill(sx[2].replace(/\s+/g, ' ').replace(/^(\d+)\s*-\s*(\d+)$/, '$2')) : mt ? [mt[1]] : ['10', '10', '10'];
       const pesos = mp ? mp[1].replace(/,/g, '.').split('/') : [];
       const it = { uid: Gen.uid(), ex: e.id, rest: mr ? (mr[2] && /^\d{2}$/.test(mr[2]) ? +mr[1] * 60 + +mr[2] : /min/i.test(mr[2]) ? +mr[1] * 60 : +mr[1]) : (mt ? 0 : 90), nota: mn ? mn[1].trim().slice(0, 300) : '', series: [] };
       if (mp) it.u = /^k/i.test(mp[2]) ? 'kg' : 'lb';
       for (let k = 0; k < (mc ? Math.min(4, +mc[1]) : 0); k++) it.series.push({ reps: reps[0], peso: '', tipo: 'c' });
       reps.forEach((r, k) => it.series.push({ reps: r, peso: pesos.length ? (pesos[k] || pesos[pesos.length - 1]) : '', tipo: 'n' }));
+      // Distancia del cardio: si viene en la otra unidad, se convierte a la de Ajustes.
+      if (mdi) { const ds = mdi[1].replace(/,/g, '.').split('/'), de = /^k/i.test(mdi[2]) ? 'km' : 'mi', f = de === distancia() ? 1 : de === 'km' ? 1 / 1.609344 : 1.609344; it.series.forEach((x, k) => { if (x.tipo !== 'c') x.dist = String(Math.round(P.num(ds[Math.min(k, ds.length - 1)]) * f * 100) / 100); }); }
       it.rest = Math.min(MAX_DESC, it.rest);
       dias[d].items.push(it); n++;
     });
@@ -1518,7 +1541,7 @@
     },
     'se-agregar'() {
       const it = itemActual(), u = it.series[it.series.length - 1];
-      it.series.push(u ? { reps: u.reps, peso: u.peso, tipo: 'n' } : { reps: '10', peso: '', tipo: 'n' });
+      it.series.push(u ? Object.assign({ reps: u.reps, peso: u.peso, tipo: 'n' }, u.dist ? { dist: u.dist } : {}) : { reps: '10', peso: '', tipo: 'n' });
       S.tocar('routine'); render(true);
     },
     'se-quitar'(el) {
@@ -1643,7 +1666,8 @@
 
     // Ajustes
     'aj-encuesta'() { acciones.encuesta(); },
-    'aj-unidad'(el) { st().settings.unidad = el.dataset.v; S.tocar('settings'); render(true); },
+    'aj-unidad'(el) { const d = distancia(); st().settings.unidad = el.dataset.v; st().settings.distancia = d; S.tocar('settings'); render(true); },
+    'aj-dist'(el) { const de = distancia(), a = el.dataset.v; if (de === a) return; convertirDist(de, a); st().settings.distancia = a; S.tocar('routine'); S.tocar('rutinas'); S.tocar('settings'); render(true); },
     'aj-probar'() { const s = st().settings; if (!s.sonido) { toast('Activa primero el pitido'); return; }
       if (A.motor) { window.Capacitor.Plugins.Descanso.probar({ silencio: !!s.enSilencio }).catch(() => {}); return; } if (!A.ahora()) toast('Este navegador no puede reproducir el pitido'); },
     'aj-fotos'() { bajarFotos(true); },
@@ -1718,6 +1742,8 @@
     if (c === 'pick-q') $('#pick-lista').innerHTML = listaPick();
     else if (c === 'se-reps' && it) { it.series[+el.dataset.v].reps = el.value.trim(); S.guardar(); }
     else if (c === 'se-peso' && it) { it.series[+el.dataset.v].peso = el.value.trim().replace(',', '.'); S.guardar(); }
+    else if (c === 'se-min' && it) { const v = el.value.trim(); it.series[+el.dataset.v].reps = v ? v + ' min' : ''; S.guardar(); }
+    else if (c === 'se-dist' && it) { const v = el.value.trim().replace(',', '.'), se = it.series[+el.dataset.v]; if (v) se.dist = v; else delete se.dist; S.guardar(); }
     else if (c === 'ej-nota' && it) { it.nota = el.value; S.guardar(); }
     else if ((c === 're-reps' || c === 're-kg') && ui.regEd) ui.regEd.filas[+el.dataset.v][c === 're-kg' ? 'kg' : 'reps'] = el.value;
     else if (c === 'dia-nombre' && ui.dia) { const d = st().routine.dias[ui.dia]; if (d.items.length) { d.nombre = el.value.trim() || 'Entrenamiento'; S.guardar(); } }
@@ -1726,7 +1752,7 @@
     const el = ev.target, c = el.dataset && el.dataset.c;
     if (c === 'aj-toggle') { st().settings[el.dataset.k] = el.checked; S.tocar('settings'); }
     else if (c === 'dia-nombre') { const d = st().routine.dias[ui.dia]; if (d.items.length) { d.nombre = el.value.trim() || 'Entrenamiento'; S.tocar('routine'); } }
-    else if (c === 'se-reps' || c === 'se-peso' || c === 'ej-nota') S.tocar('routine');
+    else if (/^se-(reps|peso|min|dist)$/.test(c) || c === 'ej-nota') S.tocar('routine');
   });
   // ---------- Teclado propio para repeticiones y peso (como el de la app de referencia) ----------
   const tec = document.createElement('div'); tec.id = 'tec'; tec.hidden = true;
@@ -1750,11 +1776,11 @@
   }
   function aplicarTodas() {
     const el = campo || document.activeElement, it = itemActual();
-    if (!it || !el || !el.dataset || !/^se-(reps|peso)$/.test(el.dataset.c || '')) return;
-    const k = el.dataset.c === 'se-peso' ? 'peso' : 'reps', v = el.value.trim().replace(',', '.'), tipo = it.series[+el.dataset.v].tipo === 'c';
+    if (!it || !el || !el.dataset || !/^se-(reps|peso|min|dist)$/.test(el.dataset.c || '')) return;
+    const c = el.dataset.c, k = c === 'se-peso' ? 'peso' : c === 'se-dist' ? 'dist' : 'reps', v = el.value.trim().replace(',', '.'), tipo = it.series[+el.dataset.v].tipo === 'c';
     it.series.forEach((se, i) => {
       if ((se.tipo === 'c') !== tipo) return;
-      se[k] = v;
+      if (k === 'dist' && !v) delete se.dist; else se[k] = c === 'se-min' && v ? v + ' min' : v;
       const o = vista.querySelector('input[data-c="' + el.dataset.c + '"][data-v="' + i + '"]');
       if (o && o !== el) { o.value = v; o.classList.remove('cambia'); void o.offsetWidth; o.classList.add('cambia'); }
     });
@@ -1762,7 +1788,7 @@
   }
   function tecAbrir(el) {
     campo = el; fresco = true; tec.hidden = false; app.classList.add('con-tec');
-    tec.querySelector('[data-k="."]').disabled = el.dataset.c !== 'se-peso';
+    tec.querySelector('[data-k="."]').disabled = !/^se-(peso|dist)$/.test(el.dataset.c);
     setTimeout(() => { if (campo === el) el.scrollIntoView({ block: 'center', behavior: quieto ? 'auto' : 'smooth' }); }, 80);
   }
   function tecCerrar() { campo = null; tec.hidden = true; app.classList.remove('con-tec'); }
@@ -1861,7 +1887,7 @@
     if (ev.key === 'Enter' && ev.target.id === 'man-nombre') acciones['manual-ok']();
     if (ev.key === 'Enter' && ev.target.classList && ev.target.classList.contains('num')) ev.target.blur();
     // Con teclado físico (computadora) los números se comportan igual que con el teclado propio.
-    if (campo && ev.target === campo && !ev.metaKey && !ev.ctrlKey && (/^[0-9.]$/.test(ev.key) || ev.key === 'Backspace')) { ev.preventDefault(); if (ev.key !== '.' || campo.dataset.c === 'se-peso') tecla(ev.key === 'Backspace' ? 'br' : ev.key); }
+    if (campo && ev.target === campo && !ev.metaKey && !ev.ctrlKey && (/^[0-9.]$/.test(ev.key) || ev.key === 'Backspace')) { ev.preventDefault(); if (ev.key !== '.' || /^se-(peso|dist)$/.test(campo.dataset.c)) tecla(ev.key === 'Backspace' ? 'br' : ev.key); }
   });
   // Cuando sale el teclado, la app se encoge a lo que queda visible (en vez de que toda la ventana se mueva)
   // y se esconden el pie y las pestañas para dejar espacio.

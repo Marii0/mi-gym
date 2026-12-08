@@ -724,3 +724,7 @@ p.notas.lectura.vacia { color: var(--tenue); font-size: .9rem; }
 .fila-acc svg { width: 20px; height: 20px; fill: none; stroke: var(--tiza); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .fila-acc .rojo i { background: var(--rojo); }
 .fila-acc .rojo svg { stroke: #fff; }
+
+/* ---------- 1.16: cardio en minutos y distancia ---------- */
+.tarjeta.cardio .st-cab { font-size: 14px; }
+.editando .tarjeta.cardio .st-cab { font-size: 12.5px; }

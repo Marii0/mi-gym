@@ -251,8 +251,8 @@
     'Jala la mancuerna hacia la cadera, codo pegado al cuerpo.',
     'No gires el torso para subirla.']);
   E('remo_maquina', 'Remo en máquina', 'espalda', 'maquina', 1, [], 'c', 'Leverage_Iso_Row', [
-    'Pecho apoyado en el cojín.',
-    'Jala llevando los codos hacia atrás.',
+    'Pecho apoyado en el cojín; puedes jalar con los dos brazos o con uno a la vez.',
+    'Jala llevando los codos hacia atrás, pegados al cuerpo.',
     'Aprieta la espalda 1 segundo y regresa lento.']);
   E('remo_t', 'Remo en barra T', 'espalda', 'barra', 2, ['espalda'], 'c', 'T-Bar_Row_with_Handle', [
     'Rodillas flexionadas y espalda recta.',
@@ -463,11 +463,11 @@
     abductor: ['d0156', 2], press_banca: ['d0042', 2], press_mancuernas: ['d0055', 2], press_maquina: ['d0066', 2],
     lagartijas: ['d0077', 2], lagartijas_inclinadas: ['d0077', 2], press_inclinado_mancuernas: ['d0061', 2], press_inclinado_barra: ['d0043', 2],
     press_inclinado_maquina: ['d0085', 2], lagartijas_declinadas: ['d0075', 2], aperturas_mancuernas: ['d0056', 2], pec_deck: ['d0048', 2],
-    cruce_poleas: ['d0048', 2], press_hombro_mancuernas: ['d0031', 2], press_militar: ['d0004', 2], press_hombro_maquina: ['u719', 2],
+    cruce_poleas: ['d0048', 2], press_hombro_mancuernas: ['d0012', 2], press_militar: ['d0004', 2], press_hombro_maquina: ['u719', 2],
     press_arnold: ['d0038', 2], elevacion_lateral: ['d0018', 2], elevacion_lateral_polea: ['d0017', 2], face_pull: ['u327', 2],
     pec_deck_inverso: ['d0035', 2], pajaros: ['d0032', 2], jalon_pecho: ['d0095', 2], dominadas: ['d0091', 2],
     chin_up: ['u751', 2], jalon_cerrado: ['d0096', 2], dominada_asistida: ['d0090', 2], remo_polea: ['d0025', 2],
-    remo_barra: ['u809', 2], remo_mancuerna: ['d0024', 2], remo_maquina: ['d0029', 2], remo_t: ['d0026', 2],
+    remo_barra: ['u809', 2], remo_mancuerna: ['d0024', 2], remo_maquina: ['remo_maq', 2], remo_t: ['d0026', 2],
     remo_invertido: ['d0086', 2], remo_inclinado_mancuernas: ['d0225', 2], superman: ['d0105', 2], curl_barra: ['d0211', 2],
     curl_mancuernas: ['d0224', 2], curl_martillo: ['d0227', 2], curl_predicador: ['d0239', 2], curl_polea: ['d0212', 2],
     curl_inclinado: ['d0214', 2], curl_concentrado: ['d0220', 2], extension_cuerda: ['d0206', 2], extension_polea_barra: ['d0205', 2],

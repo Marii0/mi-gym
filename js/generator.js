@@ -153,8 +153,8 @@
   // Minutos aproximados que toma un ejercicio (trabajo + descansos + acomodarse).
   function minutosItem(it) {
     const e = G.EX[it.ex], se = it.series || [];
-    const m = /(\d+)\s*min/.exec((se[0] && se[0].reps) || '');
-    if (m) return parseInt(m[1], 10) * se.length;
+    const m = /(\d+(?:\.\d+)?)\s*min/.exec((se[0] && se[0].reps) || '');
+    if (m) return parseFloat(m[1]) * se.length;
     const trabajo = e && e.tipo === 'c' ? 40 : 35;
     return (se.length * (trabajo + (it.rest || 0)) + 60) / 60;
   }
