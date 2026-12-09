@@ -12,6 +12,19 @@ App de iPhone que lee en voz alta tus libros (PDF, EPUB o TXT). Todo pasa dentro
 - Velocidad de 0.5× a 3×, índice de capítulos (o de páginas en los PDF que no traen índice) y temporizador para dormir (minutos o fin del capítulo).
 - Temas oscuro, sepia, claro y negro, con tamaño de letra y espacio entre líneas.
 - Guarda dónde te quedaste, también si cierras la app.
+- Sincroniza el avance con KOReader en el Kindle (ver abajo).
+
+## Sincronizar con el Kindle (KOReader)
+
+Usa la función **Sincronización de progreso** que ya trae KOReader y su servidor gratuito (`sync.koreader.rocks`), o uno propio.
+
+1. En Mi Lector: Ajustes › Kindle · KOReader › escribe usuario y contraseña › **Crear cuenta** (o **Iniciar sesión** si ya tienes).
+2. En el Kindle: abre un libro › menú de arriba › herramientas (llave) › Sincronización de progreso › Registrarse / Iniciar sesión con el mismo usuario. Deja «Coincidencia de documentos» en **Binario**.
+3. Pon el **mismo archivo** (PDF o EPUB) en los dos lados.
+
+Al abrir un libro, si en el Kindle vas en otra parte, la app te pregunta si quieres saltar ahí. Al pausar, cerrar el libro o salir de la app, guarda tu avance para que el Kindle lo encuentre. También está **Sincronizar con el Kindle** en el menú ⋯ de cada libro.
+
+Cómo se reconoce el libro: igual que KOReader, con el MD5 de pedazos del archivo (`js/md5.js`). La posición va como número de página en los PDF y como *xpointer* en los EPUB (`/body/DocFragment[3]/body/div/p[5]`); si no se puede ubicar exacto, se usa el porcentaje. Los TXT no se sincronizan. Los libros agregados antes de la versión 1.3 hay que volverlos a agregar.
 
 ## Voces más naturales
 
@@ -40,6 +53,7 @@ Con un Apple ID gratuito caben 3 apps a la vez (contando SideStore).
 | `js/texto.js` | Divide el texto en oraciones y detecta pedazos en otro idioma |
 | `js/voz.js` | Habla con el motor de voz (nativo en el iPhone, del navegador para probar) |
 | `js/db.js` | Guarda los libros en el teléfono |
+| `js/kosync.js`, `js/md5.js` | Sincronización con KOReader |
 | `native/VozMotor.swift` | Motor de voz del iPhone: segundo plano, pantalla de bloqueo y audífonos |
 | `native/VozPlugin.swift` | Puente entre la app y el motor de voz |
 | `vendor/` | pdf.js (Mozilla, Apache 2.0) y JSZip (MIT) |

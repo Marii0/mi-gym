@@ -1,6 +1,7 @@
 // Convierte un PDF, EPUB o TXT en párrafos de texto, capítulos y portada. Todo pasa dentro del teléfono.
 import * as pdfjs from '../vendor/pdf.min.mjs';
 import { idioma } from './texto.js';
+import { md5, md5Parcial } from './md5.js';
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.mjs', import.meta.url).href;
 
@@ -23,6 +24,10 @@ export async function importar(archivo, avance = () => {}) {
   r.idioma = (r.idioma || '').slice(0, 2).toLowerCase() || idioma(r.parrafos.slice(0, 200).map(p => p.t).join(' '));
   if (!['es', 'en', 'pt', 'fr', 'it', 'de'].includes(r.idioma)) r.idioma = idioma(r.parrafos.slice(0, 200).map(p => p.t).join(' '));
   if (!r.capitulos.length) r.capitulos = capitulosPorTitulos(r.parrafos);
+  // Huellas para reconocer el mismo archivo en KOReader (por contenido o por nombre)
+  r.md5 = md5Parcial(new Uint8Array(buf));
+  r.md5Nombre = md5(nombre);
+  r.archivo = nombre;
   return r;
 }
 
@@ -237,7 +242,8 @@ async function leerEpub(buf, nombre, avance) {
     manifiesto[it.getAttribute('id')] = { href: resolver(base, decodeURIComponent(href)), tipo: it.getAttribute('media-type') || '', prop: it.getAttribute('properties') || '' };
   });
   const spineEl = porNombre(opf, 'spine')[0];
-  const spine = porNombre(opf, 'itemref').map(r => manifiesto[r.getAttribute('idref')]).filter(x => x && /html|xml/.test(x.tipo));
+  // n = número de DocFragment que usa KOReader para este archivo (orden en el spine, desde 1)
+  const spine = porNombre(opf, 'itemref').map((r, k) => manifiesto[r.getAttribute('idref')] && { ...manifiesto[r.getAttribute('idref')], n: k + 1 }).filter(x => x && /html|xml/.test(x.tipo));
 
   const parrafos = [], inicioArchivo = {}, anclas = {};
   for (let k = 0; k < spine.length; k++) {
@@ -248,7 +254,7 @@ async function leerEpub(buf, nombre, avance) {
     const d = xml(txt);
     const body = d.body || porNombre(d, 'body')[0] || d.documentElement;
     const raizLang = corto(d.documentElement && (d.documentElement.getAttribute('xml:lang') || d.documentElement.getAttribute('lang'))) || corto(lengua);
-    extraer(body, parrafos, id => { anclas[archivo + '#' + id] = parrafos.length; }, raizLang);
+    extraer(body, parrafos, id => { anclas[archivo + '#' + id] = parrafos.length; }, raizLang, spine[k].n);
     if (k % 2 === 0) { avance((k + 1) / spine.length * 0.85, 'Capítulo ' + (k + 1) + ' de ' + spine.length); await new Promise(r => setTimeout(r, 0)); }
   }
 
@@ -341,22 +347,31 @@ function sacarMarcas(t) {
   return { t: out, l: spans };
 }
 
-function extraer(raiz, parrafos, ancla, raizLang) {
-  let buf = '', esTitulo = false;
+// Cada párrafo guarda x = "n:ruta", la ruta del elemento dentro del <body> (div/p[5]), igual que la escribe KOReader.
+function extraer(raiz, parrafos, ancla, raizLang, fragmento) {
+  let buf = '', esTitulo = false, ruta = '', rutaBuf = null;
   const vaciar = () => {
     const limpio = limpiar(buf);
     if (limpio.replace(/[\uE000-\uE002]|\uE000\w*\uE001/g, '').trim()) {
       const { t, l } = /[\uE000\uE002]/.test(limpio) ? sacarMarcas(limpio) : { t: limpio, l: [] };
-      if (t) { const p = esTitulo ? { t, h: 1 } : { t }; if (l.length) p.l = l; parrafos.push(p); }
+      if (t) { const p = esTitulo ? { t, h: 1 } : { t }; if (l.length) p.l = l; if (fragmento) p.x = fragmento + ':' + (rutaBuf != null ? rutaBuf : ruta); parrafos.push(p); }
     }
-    buf = ''; esTitulo = false;
+    buf = ''; esTitulo = false; rutaBuf = null;
   };
   let otro = 0; // dentro de cuántos elementos en otro idioma vamos
   const visitar = (nodo, enTitulo) => {
-    for (const n of Array.from(nodo.childNodes)) {
-      if (n.nodeType === 3) { buf += n.nodeValue; if (enTitulo && n.nodeValue.trim()) esTitulo = true; continue; }
+    const hijos = Array.from(nodo.childNodes);
+    const total = {}, vistos = {};
+    hijos.forEach(h => { if (h.nodeType === 1) { const t = (h.localName || '').toLowerCase(); total[t] = (total[t] || 0) + 1; } });
+    for (const n of hijos) {
+      if (n.nodeType === 3) {
+        if (rutaBuf == null && n.nodeValue.trim()) rutaBuf = ruta;
+        buf += n.nodeValue; if (enTitulo && n.nodeValue.trim()) esTitulo = true; continue;
+      }
       if (n.nodeType !== 1) continue;
       const tag = (n.localName || '').toLowerCase();
+      vistos[tag] = (vistos[tag] || 0) + 1;
+      const paso = tag + (total[tag] > 1 ? '[' + vistos[tag] + ']' : '');
       if (IGNORAR.has(tag)) continue;
       const id = n.getAttribute && n.getAttribute('id');
       if (tag === 'br') { buf += ' '; continue; }
@@ -365,10 +380,13 @@ function extraer(raiz, parrafos, ancla, raizLang) {
       if (BLOQUE.has(tag)) {
         vaciar();
         if (id) ancla(id);
+        const antes = ruta;
+        ruta = ruta ? ruta + '/' + paso : paso;
         if (marca) { otro++; buf += '\uE000' + lg + '\uE001'; }
         visitar(n, enTitulo || /^h[1-6]$/.test(tag));
         if (marca) { otro--; buf += '\uE002'; }
         vaciar();
+        ruta = antes;
       } else {
         if (id) { if (!buf.trim()) ancla(id); }
         if (marca) { otro++; buf += '\uE000' + lg + '\uE001'; }

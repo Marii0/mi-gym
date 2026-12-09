@@ -7,5 +7,10 @@
     "contentInset": "never",
     "scrollEnabled": false,
     "backgroundColor": "#14120F"
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
   }
 }

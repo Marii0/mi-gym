@@ -3,8 +3,9 @@ import * as DB from './db.js';
 import { importar } from './importar.js';
 import { dividir, detectar, cargarDiccionarios, IDIOMAS_DETECTABLES, cargarPronunciacion, pronunciar } from './texto.js';
 import { Voz } from './voz.js';
+import { Sync, SERVIDOR_KOREADER } from './kosync.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const LPS = 14.5;          // letras por segundo a velocidad 1× (para estimar tiempos)
 const BL = 40;             // párrafos por bloque al pintar el texto
 
@@ -279,7 +280,8 @@ async function importarUno(f) {
     const total = ors.reduce((s, o) => s + o.t.length, 0);
     const id = 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     const meta = { id, titulo: r.titulo, autor: r.autor || '', tipo: r.tipo, idioma: r.idioma, portada: r.portada || '', creado: Date.now(), abierto: 0,
-      total, nOr: ors.length, paginas: r.paginas || 0, pos: { i: 0, t: 0, c: 0 }, pct: 0, nuevo: true };
+      total, nOr: ors.length, paginas: r.paginas || 0, pos: { i: 0, t: 0, c: 0 }, pct: 0, nuevo: true,
+      md5: r.md5, md5Nombre: r.md5Nombre, archivo: r.archivo };
     await DB.guardarNuevo(meta, { id, parrafos: r.parrafos, capitulos: r.capitulos });
     libros.push(meta);
     h.cerrar();
@@ -346,7 +348,9 @@ async function irA(i, sonar) {
   guardarPos(true);
   if (est.cargado === L.meta.id) await Voz.saltar(est.i);
   if (sonar && !est.sonando) await alternar();
+  clearTimeout(tSubir); tSubir = setTimeout(() => subirAvance(true), 8000);
 }
+let tSubir = 0;
 
 let tGuardar = 0;
 function guardarPos(ya) {
@@ -366,8 +370,83 @@ function capituloDe(i) {
 }
 const paginaDe = i => (L && L.ors[i] && L.par[L.ors[i].p].pg) || 0;
 
+// ---------- Sincronización con KOReader ----------
+const sincronizable = m => !!(m && Sync.conectado() && Sync.documento(m) && (m.tipo === 'pdf' || m.tipo === 'epub'));
+// Cómo escribe KOReader la posición: número de página en PDF, "xpointer" en EPUB.
+function progresoKO(i) {
+  const par = L.par[L.ors[i].p];
+  if (L.meta.tipo === 'pdf') return par.pg ? String(par.pg) : null;
+  if (!par.x) return null;
+  const k = par.x.indexOf(':');
+  const ruta = par.x.slice(k + 1);
+  return '/body/DocFragment[' + par.x.slice(0, k) + ']/body' + (ruta ? '/' + ruta : '');
+}
+const normRuta = r => r.replace(/\[1\]/g, '');
+function indiceDeKO(r) {
+  const n = L.ors.length - 1;
+  const porPct = () => Math.round(Math.min(1, Math.max(0, +r.percentage || 0)) * n);
+  if (L.meta.tipo === 'pdf') {
+    const pg = parseInt(r.progress, 10);
+    if (!pg) return porPct();
+    const k = L.par.findIndex(p => p.pg >= pg);
+    return k < 0 ? n : Math.min(L.primera[k], n);
+  }
+  const m = /DocFragment\[(\d+)\]\/body(\/.*)?$/.exec(String(r.progress).replace(/\/text\(\).*$/, '').replace(/\.\d+$/, ''));
+  if (!m) return porPct();
+  const frag = m[1] + ':', meta = normRuta(m[2] ? m[2].slice(1) : '');
+  let exacto = -1, hijo = -1, padre = -1, primero = -1;
+  L.par.forEach((p, k) => {
+    if (!p.x || !p.x.startsWith(frag)) return;
+    const ru = normRuta(p.x.slice(frag.length));
+    if (primero < 0) primero = k;
+    if (ru === meta && exacto < 0) exacto = k;
+    else if (hijo < 0 && meta && ru.startsWith(meta + '/')) hijo = k;
+    else if (meta.startsWith(ru + '/') || (!ru && meta)) padre = k;
+  });
+  const k = exacto >= 0 ? exacto : hijo >= 0 ? hijo : padre >= 0 ? padre : primero;
+  return k < 0 ? porPct() : Math.min(L.primera[k], n);
+}
+let ultimoSubido = { id: '', i: -1, t: 0 }, avisoClave = false;
+async function subirAvance(forzar) {
+  if (!L || !Sync.cfg.auto || !sincronizable(L.meta)) return;
+  if (ultimoSubido.id === L.meta.id && ultimoSubido.i === est.i) return;
+  if (!forzar && Date.now() - ultimoSubido.t < 20000) return;
+  const prog = progresoKO(est.i);
+  if (prog == null) return;
+  ultimoSubido = { id: L.meta.id, i: est.i, t: Date.now() };
+  try { await Sync.subir(L.meta, prog, est.i / Math.max(1, L.ors.length - 1)); }
+  catch (e) { ultimoSubido.i = -1; if (e.message === 'clave' && !avisoClave) { avisoClave = true; toast('Revisa tu cuenta de KOReader en Ajustes'); } }
+}
+setInterval(() => { if (est.sonando && !document.hidden) subirAvance(false); }, 90000);
+
+// Al abrir un libro: si en el Kindle vas en otra parte, ofrece saltar ahí.
+async function revisarKindle(manual) {
+  if (!L || !sincronizable(L.meta)) { if (manual) toast(L && !Sync.conectado() ? 'Conecta tu cuenta de KOReader en Ajustes' : 'Este libro no se puede sincronizar'); return; }
+  const libro = L.meta.id;
+  let r;
+  try { r = await Sync.bajar(L.meta); } catch (e) { if (manual) toast(e.message === 'clave' ? 'Tu usuario o contraseña de KOReader no funcionan' : 'No hay conexión con el servidor'); return; }
+  if (!L || L.meta.id !== libro) return;
+  if (!r || r.mio) { if (manual) { await subirAvance(true); toast('Listo: tu avance quedó guardado para el Kindle'); } return; }
+  const i = indiceDeKO(r);
+  if (Math.abs(i - est.i) <= 2) { if (manual) toast('Ya van parejos con el Kindle'); return; }
+  if (!manual && (r.timestamp || 0) * 1000 < ((L.meta.pos && L.meta.pos.t) || 0)) { subirAvance(true); return; }
+  const n = Math.max(1, L.ors.length - 1);
+  const donde = i2 => { const c = capituloDe(i2), pg = paginaDe(i2); return (c ? c.t : pg ? 'página ' + pg : '') + ' · ' + Math.round(i2 / n * 100) + ' %'; };
+  const h = hoja({ titulo: 'Avance en ' + (r.device && r.device !== 'Mi Lector' ? r.device : 'tu Kindle'), cuerpo:
+    '<p class="nota" style="margin-top:0;font-size:15px">Allá vas en <b>' + esc(donde(i)) + '</b>.<br>Aquí vas en <b>' + esc(donde(est.i)) + '</b>.</p>' +
+    '<p class="nota" style="margin:10px 0 16px">«' + esc(L.ors[i].t.slice(0, 120)) + (L.ors[i].t.length > 120 ? '…' : '') + '»</p>' +
+    '<button class="boton" data-a="ir" style="width:100%;justify-content:center;margin-bottom:10px">Ir a donde voy en el Kindle</button>' +
+    '<button class="boton sec" data-a="quedar" style="width:100%;justify-content:center">Seguir aquí</button>',
+    alAccion: (a, el, hh) => {
+      if (a === 'ir') { irA(i); toast('Saltaste a donde vas en el Kindle'); }
+      if (a === 'quedar') subirAvance(true);
+      hh.cerrar();
+    } });
+  return h;
+}
+
 // ---------- Lector ----------
-async function abrirLector(id) {
+async function abrirLector(id, sinRevisar) {
   try { await cargarLibro(id); } catch (e) { toast('No encontré ese libro'); return; }
   const m = L.meta;
   m.abierto = Date.now(); if (m.nuevo) delete m.nuevo;
@@ -415,10 +494,12 @@ async function abrirLector(id) {
     $('#t-izq').textContent = Math.round(i / Math.max(1, L.ors.length - 1) * 100) + ' %';
   });
   prog.addEventListener('change', () => irA(+prog.value));
+  if (Sync.cfg.auto && !sinRevisar) setTimeout(() => revisarKindle(false), 600);
 }
 
 function cerrarLector() {
   const v = $('#lector'); if (!v) return;
+  subirAvance(true);
   vista = 'biblio';
   v.classList.add('fuera');
   $('#biblio').classList.remove('atras');
@@ -619,14 +700,14 @@ Voz.on('estado', d => {
   est.sonando = !!d.sonando;
   if (d.i != null && L && est.cargado === L.meta.id) est.i = d.i;
   pintarPlay();
-  if (!est.sonando) guardarPos(true);
+  if (!est.sonando) { guardarPos(true); subirAvance(true); }
   if (d.terminado) { toast('¡Terminaste el libro!'); if (vista === 'biblio') pintarBiblio(); }
   if (vista === 'biblio' && !$('#mini') && est.sonando) pintarBiblio();
 });
 Voz.on('temporizador', () => { est.fin = 0; est.pararEn = null; pintarChips(); toast('Temporizador: lectura en pausa'); });
 
 document.addEventListener('visibilitychange', async () => {
-  if (document.hidden || !L) { if (L) guardarPos(true); return; }
+  if (document.hidden || !L) { if (L) { guardarPos(true); subirAvance(true); } return; }
   try {
     const e = await Voz.estado();
     if (e.libro === L.meta.id) {
@@ -882,13 +963,22 @@ function menuLibro(id) {
   const cuerpo = '<div style="display:flex;gap:14px;align-items:center;margin-bottom:14px"><div style="width:56px">' + portadaHtml(b) + '</div><div><b style="font-size:17px">' + esc(b.titulo) + '</b>' +
     '<div class="nota" style="margin:4px 0 0">' + (b.tipo || '').toUpperCase() + (b.paginas ? ' · ' + b.paginas + ' páginas' : '') + ' · ' + tiempo((b.total || 0) / LPS) + ' de audio</div></div></div>' +
     '<div class="etq">Idioma del libro</div>' + segmento(IDIOMAS_DETECTABLES.map(l => [l, nombreIdioma(l)]), b.idioma, 'idioma') +
-    '<div class="lista"><button class="fila" data-a="inicio">' + ico('inicio') + '<div class="txt"><b>Empezar desde el inicio</b></div></button>' +
+    '<div class="lista">' + (b.tipo === 'txt' ? '' : !b.md5 ? '<p class="nota">Para sincronizarlo con el Kindle, quítalo y vuelve a agregarlo (se agregó antes de que existiera la sincronización).</p>'
+      : '<button class="fila" data-a="kindle">' + ico('libro') + '<div class="txt"><b>Sincronizar con el Kindle</b><span>' + (Sync.conectado() ? 'Trae o guarda el avance en KOReader' : 'Primero conecta KOReader en Ajustes') + '</span></div></button>') +
+    '<button class="fila" data-a="inicio">' + ico('inicio') + '<div class="txt"><b>Empezar desde el inicio</b></div></button>' +
     '<button class="fila peligro" data-a="borrar">' + ico('basura') + '<div class="txt"><b id="b-txt">Quitar de la biblioteca</b></div></button></div>';
   hoja({ titulo: 'Libro', cuerpo, alAccion: async (a, el, h) => {
     if (a === 'idioma') {
       moverSegmento(el); b.idioma = el.dataset.v; await DB.guardarLibro(b);
       if (L && L.meta.id === id) { await recargarMotor(); if (est.cargado === id) Voz.config(configVoz()); }
       toast('Se leerá en ' + nombreIdioma(b.idioma).toLowerCase());
+    }
+    if (a === 'kindle') {
+      h.cerrar();
+      if (!Sync.conectado()) { hojaAjustes(); return; }
+      await abrirLector(id, true);
+      setTimeout(() => revisarKindle(true), 600);
+      return;
     }
     if (a === 'inicio') {
       b.pos = { i: 0, t: Date.now(), c: 0 }; b.pct = 0; await DB.guardarLibro(b);
@@ -909,13 +999,50 @@ async function hojaAjustes() {
   const uso = await DB.espacio();
   const mb = uso ? (uso / 1048576).toFixed(1) + ' MB' : '';
   const nv = g => voces.filter(v => (v.idioma || '').startsWith('es') && v.genero === g).length;
-  const cuerpo = '<div class="etq">Voz que prefieres</div>' + segmento([['f', 'Mujer'], ['m', 'Hombre']], A.genero, 'genero') +
+  const kindle = () => {
+    let h = '<div class="etq" style="margin-top:22px">Kindle · KOReader</div>';
+    if (!Sync.conectado()) {
+      h += '<p class="nota" style="margin-top:0">Usa la misma cuenta de <b>Sincronización de progreso</b> de KOReader para que el avance de cada libro pase entre el Kindle y el iPhone. Es gratis.</p>' +
+        '<div class="campos"><input id="ko-u" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Usuario" value="' + esc(Sync.cfg.usuario || '') + '">' +
+        '<input id="ko-c" type="password" autocomplete="current-password" placeholder="Contraseña">' +
+        '<details><summary>Servidor</summary><input id="ko-s" autocapitalize="none" spellcheck="false" value="' + esc(Sync.cfg.servidor || SERVIDOR_KOREADER) + '"></details></div>' +
+        '<p class="nota" id="ko-msj" style="min-height:1.2em;color:#FF8A7A"></p>' +
+        '<div style="display:flex;gap:10px"><button class="boton" data-a="ko-entrar" style="flex:1;justify-content:center">Iniciar sesión</button><button class="boton sec" data-a="ko-crear" style="flex:1;justify-content:center">Crear cuenta</button></div>';
+    } else {
+      h += '<div class="lista"><div class="fila"><div class="txt"><b>Conectado como ' + esc(Sync.cfg.usuario) + '</b><span>' + esc(Sync.cfg.servidor.replace(/^https?:\/\//, '')) + '</span></div><svg class="ico" viewBox="0 0 24 24" style="color:#5BBE73">' + IC.check + '</svg></div>' +
+        '<button class="fila" data-a="ko-auto"><div class="txt"><b>Sincronizar solo</b><span>Al abrir un libro te pregunta si quieres ir a donde vas en el Kindle, y guarda tu avance al pausar</span></div><span class="interruptor' + (Sync.cfg.auto ? ' on' : '') + '"><i></i></span></button></div>' +
+        '<div class="etq">Cómo reconoce los libros (igual que en KOReader)</div>' + segmento([['binario', 'Por contenido'], ['nombre', 'Por nombre']], Sync.cfg.metodo, 'ko-metodo') +
+        '<button class="fila peligro" data-a="ko-salir"><div class="txt"><b>Cerrar sesión</b></div></button>';
+    }
+    h += '<p class="nota"><b>En el Kindle:</b> abre un libro › menú de arriba › <b>herramientas (llave)</b> › <b>Sincronización de progreso</b> › <b>Registrarse / Iniciar sesión</b> con el mismo usuario. Deja «Coincidencia de documentos» en <b>Binario</b> (= «Por contenido»). El libro tiene que ser el mismo archivo PDF o EPUB en los dos lados.</p>';
+    return h;
+  };
+  const cuerpo = () => '<div class="etq">Voz que prefieres</div>' + segmento([['f', 'Mujer'], ['m', 'Hombre']], A.genero, 'genero') +
     '<p class="nota">En español tienes ' + nv('f') + ' voces de mujer y ' + nv('m') + ' de hombre. Puedes cambiar la voz de cada libro desde el reproductor.</p>' +
-    '<p class="nota"><b>Funciona sin internet.</b> Los libros se guardan en tu iPhone' + (mb ? ' (ocupan ' + mb + ')' : '') + ' y la voz es la del propio iPhone.</p>' +
+    kindle() +
+    '<p class="nota" style="margin-top:22px"><b>Funciona sin internet.</b> Los libros se guardan en tu iPhone' + (mb ? ' (ocupan ' + mb + ')' : '') + ' y la voz es la del propio iPhone. Solo la sincronización con el Kindle usa internet.</p>' +
     '<p class="nota">Para voces más naturales: <b>Ajustes › Accesibilidad › Contenido leído › Voces</b> y descarga las que digan «Mejorada» o «Premium».</p>' +
     '<p class="nota" style="text-align:center;margin-top:22px">Mi Lector ' + VERSION + '</p>';
-  hoja({ titulo: 'Ajustes', cuerpo, alAccion: (a, el) => {
+  hoja({ titulo: 'Ajustes', cuerpo: cuerpo(), alAccion: async (a, el, h) => {
     if (a === 'genero') { moverSegmento(el); A.genero = el.dataset.v; guardarAj(); if (L && est.cargado === L.meta.id) Voz.config(configVoz()); }
+    if (a === 'ko-entrar' || a === 'ko-crear') {
+      const u = h.el.querySelector('#ko-u').value.trim(), c = h.el.querySelector('#ko-c').value, srv = h.el.querySelector('#ko-s').value.trim();
+      const msj = h.el.querySelector('#ko-msj');
+      if (!u || !c) { msj.textContent = 'Escribe usuario y contraseña.'; return; }
+      msj.style.color = 'var(--tenue)'; msj.textContent = a === 'ko-crear' ? 'Creando la cuenta…' : 'Entrando…';
+      try {
+        await Sync.entrar({ servidor: srv, usuario: u, contrasena: c, crear: a === 'ko-crear' });
+        toast('Conectado con KOReader'); vibrar();
+        h.poner(cuerpo());
+        if (L) subirAvance(true);
+      } catch (e) {
+        msj.style.color = '#FF8A7A';
+        msj.textContent = { existe: 'Ese usuario ya existe. Si es tuyo, usa «Iniciar sesión».', clave: 'Usuario o contraseña incorrectos.', servidor: 'El servidor respondió con un error. Revisa la dirección.', red: 'No pude conectarme. Revisa tu internet o la dirección del servidor.' }[e.message] || 'No se pudo conectar.';
+      }
+    }
+    if (a === 'ko-auto') { Sync.cfg.auto = !Sync.cfg.auto; Sync.guardar(); el.querySelector('.interruptor').classList.toggle('on', Sync.cfg.auto); }
+    if (a === 'ko-metodo') { moverSegmento(el); Sync.cfg.metodo = el.dataset.v; Sync.guardar(); }
+    if (a === 'ko-salir') { Sync.salir(); h.poner(cuerpo()); toast('Sesión de KOReader cerrada'); }
   } });
 }
 
