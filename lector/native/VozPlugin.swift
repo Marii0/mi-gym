@@ -49,8 +49,19 @@ public class VozPlugin: CAPPlugin, CAPBridgedPlugin {
         for c in (o["capitulos"] as? [Any] ?? []) {
             if let d = c as? [String: Any], let t = d["t"] as? String, let i = numero(d["i"]) { caps.append((t, Int(i))) }
         }
+        var partes: [Int: [(o: Int, n: Int, l: String)]] = [:]
+        for x in (o["partes"] as? [Any] ?? []) {
+            guard let d = x as? [String: Any], let k = numero(d["i"]) else { continue }
+            var lista: [(o: Int, n: Int, l: String)] = []
+            for y in (d["s"] as? [Any] ?? []) {
+                if let a = y as? [Any], a.count >= 3, let po = numero(a[0]), let pn = numero(a[1]), let pl = a[2] as? String {
+                    lista.append((o: Int(po), n: Int(pn), l: pl))
+                }
+            }
+            if !lista.isEmpty { partes[Int(k)] = lista }
+        }
         DispatchQueue.main.async {
-            VozMotor.shared.cargar(libro: libro, oraciones: oraciones, titulo: titulo, autor: autor, portada: portada, capitulos: caps)
+            VozMotor.shared.cargar(libro: libro, oraciones: oraciones, titulo: titulo, autor: autor, portada: portada, capitulos: caps, partes: partes)
             call.resolve(["i": VozMotor.shared.i])
         }
     }
@@ -82,7 +93,13 @@ public class VozPlugin: CAPPlugin, CAPBridgedPlugin {
         let voz = o["voz"] as? String
         let vel = numero(o["vel"]).map { Float($0) }
         let tono = numero(o["tono"]).map { Float($0) }
-        DispatchQueue.main.async { VozMotor.shared.config(voz: voz, vel: vel, tono: tono); call.resolve() }
+        var otras: [String: String]? = nil
+        if let d = o["otras"] as? [String: Any] {
+            var r: [String: String] = [:]
+            for (k, v) in d { if let id = v as? String { r[k] = id } }
+            otras = r
+        }
+        DispatchQueue.main.async { VozMotor.shared.config(voz: voz, vel: vel, tono: tono, otras: otras); call.resolve() }
     }
 
     @objc func temporizador(_ call: CAPPluginCall) {

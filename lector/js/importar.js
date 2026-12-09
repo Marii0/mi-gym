@@ -247,7 +247,8 @@ async function leerEpub(buf, nombre, avance) {
     inicioArchivo[archivo] = parrafos.length;
     const d = xml(txt);
     const body = d.body || porNombre(d, 'body')[0] || d.documentElement;
-    extraer(body, parrafos, id => { anclas[archivo + '#' + id] = parrafos.length; });
+    const raizLang = corto(d.documentElement && (d.documentElement.getAttribute('xml:lang') || d.documentElement.getAttribute('lang'))) || corto(lengua);
+    extraer(body, parrafos, id => { anclas[archivo + '#' + id] = parrafos.length; }, raizLang);
     if (k % 2 === 0) { avance((k + 1) / spine.length * 0.85, 'Capítulo ' + (k + 1) + ' de ' + spine.length); await new Promise(r => setTimeout(r, 0)); }
   }
 
@@ -315,9 +316,42 @@ async function leerEpub(buf, nombre, avance) {
   return { tipo: 'epub', titulo, autor, portada, parrafos, capitulos, idioma: lengua };
 }
 
-function extraer(raiz, parrafos, ancla) {
+const corto = l => (l || '').slice(0, 2).toLowerCase();
+const idiomaDe = el => el.getAttribute && corto(el.getAttribute('xml:lang') || el.getAttributeNS('http://www.w3.org/XML/1998/namespace', 'lang') || el.getAttribute('lang'));
+
+// Las marcas \uE000xx\uE001 … \uE002 señalan texto en otro idioma; aquí se quitan y se guardan sus posiciones.
+function sacarMarcas(t) {
+  let out = '', abierto = null;
+  const l = [];
+  for (let k = 0; k < t.length; k++) {
+    const c = t[k];
+    if (c === '\uE000') { const f = t.indexOf('\uE001', k); abierto = { o: out.length, l: t.slice(k + 1, f) }; k = f; }
+    else if (c === '\uE002') { if (abierto && out.length > abierto.o) l.push([abierto.o, out.length - abierto.o, abierto.l]); abierto = null; }
+    else out += c;
+  }
+  const izq = out.length - out.replace(/^\s+/, '').length;
+  out = out.trim();
+  const spans = l.map(([o, n, x]) => [o - izq, n, x]).map(([o, n, x]) => {
+    const a = Math.max(0, o), b = Math.min(out.length, o + n);
+    let a2 = a, b2 = b;
+    while (a2 < b2 && /\s/.test(out[a2])) a2++;
+    while (b2 > a2 && /\s/.test(out[b2 - 1])) b2--;
+    return [a2, b2 - a2, x];
+  }).filter(x => x[1] > 0);
+  return { t: out, l: spans };
+}
+
+function extraer(raiz, parrafos, ancla, raizLang) {
   let buf = '', esTitulo = false;
-  const vaciar = () => { const t = limpiar(buf); if (t) parrafos.push(esTitulo ? { t, h: 1 } : { t }); buf = ''; esTitulo = false; };
+  const vaciar = () => {
+    const limpio = limpiar(buf);
+    if (limpio.replace(/[\uE000-\uE002]|\uE000\w*\uE001/g, '').trim()) {
+      const { t, l } = /[\uE000\uE002]/.test(limpio) ? sacarMarcas(limpio) : { t: limpio, l: [] };
+      if (t) { const p = esTitulo ? { t, h: 1 } : { t }; if (l.length) p.l = l; parrafos.push(p); }
+    }
+    buf = ''; esTitulo = false;
+  };
+  let otro = 0; // dentro de cuántos elementos en otro idioma vamos
   const visitar = (nodo, enTitulo) => {
     for (const n of Array.from(nodo.childNodes)) {
       if (n.nodeType === 3) { buf += n.nodeValue; if (enTitulo && n.nodeValue.trim()) esTitulo = true; continue; }
@@ -326,14 +360,20 @@ function extraer(raiz, parrafos, ancla) {
       if (IGNORAR.has(tag)) continue;
       const id = n.getAttribute && n.getAttribute('id');
       if (tag === 'br') { buf += ' '; continue; }
+      const lg = idiomaDe(n);
+      const marca = !otro && lg && raizLang && lg !== raizLang;
       if (BLOQUE.has(tag)) {
         vaciar();
         if (id) ancla(id);
+        if (marca) { otro++; buf += '\uE000' + lg + '\uE001'; }
         visitar(n, enTitulo || /^h[1-6]$/.test(tag));
+        if (marca) { otro--; buf += '\uE002'; }
         vaciar();
       } else {
         if (id) { if (!buf.trim()) ancla(id); }
+        if (marca) { otro++; buf += '\uE000' + lg + '\uE001'; }
         visitar(n, enTitulo);
+        if (marca) { otro--; buf += '\uE002'; }
       }
     }
   };

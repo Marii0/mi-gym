@@ -6,7 +6,8 @@ App de iPhone que lee en voz alta tus libros (PDF, EPUB o TXT). Todo pasa dentro
 
 - Biblioteca con portadas, avance de cada libro y el tiempo que falta.
 - Lector con la oración actual resaltada (y la palabra, en iOS 17.2 o más nuevo). Tocas cualquier oración y empieza a leer desde ahí.
-- Voz de mujer o de hombre, con las voces del propio iPhone. Se elige el idioma de la lectura por libro.
+- Voz de mujer o de hombre, con las voces del propio iPhone.
+- Varios idiomas: escoges si el libro está en español, inglés o francés (al agregarlo lo adivina). Las palabras y frases en otro idioma ("c'est la vie", "weekend", "The End") se detectan solas, se ven subrayadas y las lee una voz de ese idioma. En los EPUB que marcan el idioma de un pedazo, se usa esa marca. Se puede apagar en Voz › Palabras en otros idiomas.
 - Sigue leyendo con la pantalla bloqueada. Se controla desde la pantalla de bloqueo y los audífonos (pausa, ±15 segundos y capítulo siguiente o anterior).
 - Velocidad de 0.5× a 3×, índice de capítulos (o de páginas en los PDF que no traen índice) y temporizador para dormir (minutos o fin del capítulo).
 - Temas oscuro, sepia, claro y negro, con tamaño de letra y espacio entre líneas.
@@ -36,11 +37,12 @@ Con un Apple ID gratuito caben 3 apps a la vez (contando SideStore).
 | --- | --- |
 | `js/app.js` | Pantallas y botones |
 | `js/importar.js` | Saca el texto, los capítulos y la portada de PDF, EPUB y TXT |
-| `js/texto.js` | Divide el texto en oraciones |
+| `js/texto.js` | Divide el texto en oraciones y detecta pedazos en otro idioma |
 | `js/voz.js` | Habla con el motor de voz (nativo en el iPhone, del navegador para probar) |
 | `js/db.js` | Guarda los libros en el teléfono |
 | `native/VozMotor.swift` | Motor de voz del iPhone: segundo plano, pantalla de bloqueo y audífonos |
 | `native/VozPlugin.swift` | Puente entre la app y el motor de voz |
 | `vendor/` | pdf.js (Mozilla, Apache 2.0) y JSZip (MIT) |
+| `vendor/palabras/` | Las ~50 mil palabras más comunes de español, inglés y francés, para detectar el idioma ([FrequencyWords](https://github.com/hermitdave/FrequencyWords) de Hermit Dave, MIT; datos de OpenSubtitles) |
 
 Para probarla en la compu: abre la carpeta `lector` con Live Server en VS Code (usa las voces del navegador).

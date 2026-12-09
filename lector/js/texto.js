@@ -78,3 +78,82 @@ export function idioma(texto) {
   if (max < 5) return 'es';
   return max === es ? 'es' : max === en ? 'en' : max === pt ? 'pt' : 'fr';
 }
+
+// ---------- Palabras y frases en otro idioma ----------
+// Usa listas de las palabras más comunes de cada idioma (vendor/palabras). Una palabra "es" de otro idioma
+// cuando es mucho más común allá que en el idioma del libro. Así "weekend" o "c'est la vie" en un libro en
+// español se leen con una voz de inglés o de francés.
+const DIC = {};
+const AUSENTE = 80000;
+export const IDIOMAS_DETECTABLES = ['es', 'en', 'fr'];
+
+export function ponerDiccionario(l, texto) {
+  const m = new Map();
+  texto.split('\n').forEach((w, k) => { if (w && !m.has(w)) m.set(w, k); });
+  DIC[l] = m;
+}
+export async function cargarDiccionarios(langs = IDIOMAS_DETECTABLES) {
+  await Promise.all(langs.filter(l => !DIC[l]).map(async l => {
+    try { ponerDiccionario(l, await (await fetch(new URL('../vendor/palabras/' + l + '.txt', import.meta.url))).text()); }
+    catch (e) { DIC[l] = null; }
+  }));
+}
+
+const rango = (l, w) => { const r = DIC[l] && DIC[l].get(w); return r == null ? AUSENTE : r; };
+const ELISION_FR = /^(l|d|j|c|n|s|m|t|qu|jusqu|lorsqu|puisqu)'/;
+const CONTRACCION_EN = /'(s|t|re|m|ll|ve|d)$/;
+
+function puntaje(palabra, L, B) {
+  let w = palabra.toLowerCase().replace(/’/g, "'");
+  let extra = 0;
+  const empuja = (lengua, cuanto) => { if (L === lengua) extra += cuanto; if (B === lengua) extra -= cuanto; };
+  if (ELISION_FR.test(w)) { empuja('fr', 3); w = w.replace(ELISION_FR, ''); }
+  if (CONTRACCION_EN.test(w)) { empuja('en', 3); w = w.replace(CONTRACCION_EN, ''); }
+  if (/[çœèêàùûîôëï]/.test(w)) empuja('fr', 3);
+  if (/[ñáíóú]/.test(w)) empuja('es', 2.5);
+  if (!w) return extra;
+  const rl = rango(L, w), rb = rango(B, w);
+  if (rl === AUSENTE && rb === AUSENTE) return Math.max(-6, Math.min(6, extra));
+  return Math.max(-6, Math.min(6, Math.log((rb + 10) / (rl + 10)) + extra));
+}
+
+const UNION = /^[\s,'’"«»“”‘\-–]*$/;
+// Regresa [{ o, n, l }]: dónde empieza, cuánto mide y en qué idioma está cada pedazo que no es del idioma B.
+export function detectar(texto, B, otros = IDIOMAS_DETECTABLES) {
+  const toks = [];
+  const re = /\p{L}+(?:['’]\p{L}+)*/gu;
+  let m;
+  while ((m = re.exec(texto))) toks.push({ w: m[0], o: m.index, n: m[0].length });
+  if (!toks.length || !DIC[B]) return [];
+  toks.forEach((t, k) => {
+    const antes = k ? texto.slice(toks[k - 1].o + toks[k - 1].n, t.o) : '';
+    t.nombre = k > 0 && /^\p{Lu}/u.test(t.w) && !/[.!?¿¡:«"“]/.test(antes);
+  });
+  const res = [];
+  for (const L of otros) {
+    if (L === B || !DIC[L]) continue;
+    const xs = toks.map(t => puntaje(t.w, L, B));
+    let k = 0;
+    while (k < toks.length) {
+      if (xs[k] <= -0.5) { k++; continue; }
+      let j = k;
+      while (j + 1 < toks.length && xs[j + 1] > -0.5 && UNION.test(texto.slice(toks[j].o + toks[j].n, toks[j + 1].o))) j++;
+      let a = k, b = j;
+      while (a <= b && xs[a] <= 0.7) a++;
+      while (b >= a && xs[b] <= 0.7) b--;
+      if (a <= b) {
+        let suma = 0, fuertes = 0;
+        for (let q = a; q <= b; q++) { suma += xs[q]; if (xs[q] > 0.7) fuertes++; }
+        if (fuertes >= 2 && suma >= 4.5) res.push({ o: toks[a].o, n: toks[b].o + toks[b].n - toks[a].o, l: L, s: suma });
+        else for (let q = a; q <= b; q++) {
+          if (xs[q] >= 3.4 && toks[q].n >= 3 && !toks[q].nombre) res.push({ o: toks[q].o, n: toks[q].n, l: L, s: xs[q] });
+        }
+      }
+      k = j + 1;
+    }
+  }
+  res.sort((p, q) => q.s - p.s);
+  const fin = [];
+  for (const r of res) if (!fin.some(f => r.o < f.o + f.n && f.o < r.o + r.n)) fin.push(r);
+  return fin.sort((p, q) => p.o - q.o).map(r => ({ o: r.o, n: r.n, l: r.l }));
+}

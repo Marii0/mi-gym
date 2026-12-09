@@ -42,7 +42,7 @@ function motorNativo(P) {
 // ---------- Motor del navegador (para probar en la compu) ----------
 function motorWeb() {
   const ss = window.speechSynthesis;
-  const m = { libro: '', ors: [], i: 0, sonando: false, voz: '', vel: 1, tono: 1, u: null, reloj: null, fin: 0, pararEn: null, simulado: null };
+  const m = { libro: '', ors: [], partes: {}, otras: {}, segs: [], seg: 0, i: 0, sonando: false, voz: '', vel: 1, tono: 1, u: null, reloj: null, fin: 0, pararEn: null, simulado: null };
   const vozDe = id => ss && ss.getVoices().find(v => v.voiceURI === id || v.name === id);
   const guardar = () => { try { localStorage.setItem('milector.pos.' + m.libro, JSON.stringify({ i: m.i, t: Date.now() })); } catch (e) { /* lleno */ } };
   const siguiente = () => {
@@ -51,6 +51,25 @@ function motorWeb() {
     m.i++; guardar();
     if (m.i >= m.ors.length) { m.i = m.ors.length - 1; m.sonando = false; emitir('estado', { sonando: false, i: m.i, terminado: true }); return; }
     hablar();
+  };
+  // Parte la oración en pedazos: los que están en otro idioma los dice la voz de ese idioma.
+  const armar = () => {
+    const t = m.ors[m.i], ps = m.partes[m.i], r = [];
+    const agregar = (a, b, voz) => { if (b > a && /[\p{L}\p{N}]/u.test(t.slice(a, b))) r.push({ t: t.slice(a, b), o: a, voz }); };
+    let pos = 0;
+    (ps || []).forEach(([o, n, l]) => { const a = Math.max(o, pos), b = Math.min(o + n, t.length); if (a >= b) return; agregar(pos, a, m.voz); agregar(a, b, m.otras[l] || m.voz); pos = b; });
+    agregar(pos, t.length, m.voz);
+    m.segs = r.length ? r : [{ t, o: 0, voz: m.voz }]; m.seg = 0;
+  };
+  const decir = () => {
+    const s = m.segs[m.seg], v = vozDe(s.voz);
+    ss.cancel();
+    const u = new SpeechSynthesisUtterance(s.t);
+    u.voice = v; u.lang = v.lang; u.rate = m.vel; u.pitch = m.tono;
+    u.onend = () => { if (u !== m.u) return; if (m.seg + 1 < m.segs.length) { m.seg++; decir(); } else siguiente(); };
+    u.onboundary = e => { if (u === m.u && e.name === 'word') emitir('palabra', { i: m.i, ini: s.o + e.charIndex, len: e.charLength || ((/^\S+/.exec(s.t.slice(e.charIndex)) || [''])[0].length) }); };
+    m.u = u;
+    ss.speak(u);
   };
   const hablar = () => {
     clearTimeout(m.simulado);
@@ -62,13 +81,8 @@ function motorWeb() {
       m.simulado = setTimeout(() => { if (m.i === yo) siguiente(); }, Math.max(400, texto.length * 45 / m.vel));
       return;
     }
-    ss.cancel();
-    const u = new SpeechSynthesisUtterance(texto);
-    u.voice = v; u.lang = v.lang; u.rate = m.vel; u.pitch = m.tono;
-    u.onend = () => { if (u === m.u) siguiente(); };
-    u.onboundary = e => { if (u === m.u && e.name === 'word') emitir('palabra', { i: m.i, ini: e.charIndex, len: e.charLength || ((/^\S+/.exec(texto.slice(e.charIndex)) || [''])[0].length) }); };
-    m.u = u;
-    ss.speak(u);
+    armar();
+    decir();
   };
   const pausar = () => { m.sonando = false; m.u = null; clearTimeout(m.simulado); if (ss) ss.cancel(); guardar(); emitir('estado', { sonando: false, i: m.i }); };
   return {
@@ -82,12 +96,12 @@ function motorWeb() {
       if (ss.getVoices().length) listo();
       else { ss.onvoiceschanged = listo; setTimeout(listo, 1200); }
     }),
-    cargar: async d => { m.libro = d.libro; m.ors = d.oraciones; m.i = Math.min(m.i, m.ors.length - 1); },
+    cargar: async d => { m.libro = d.libro; m.ors = d.oraciones; m.partes = {}; (d.partes || []).forEach(p => { m.partes[p.i] = p.s; }); m.i = Math.min(m.i, m.ors.length - 1); },
     reproducir: async desde => { if (desde != null) m.i = desde; m.sonando = true; emitir('estado', { sonando: true, i: m.i }); hablar(); },
     pausar: async () => pausar(),
     continuar: async () => { m.sonando = true; emitir('estado', { sonando: true, i: m.i }); hablar(); },
     saltar: async i => { m.i = Math.max(0, Math.min(i, m.ors.length - 1)); guardar(); if (m.sonando) hablar(); else emitir('oracion', { i: m.i }); },
-    config: async c => { if (c.voz != null) m.voz = c.voz; if (c.vel) m.vel = c.vel; if (c.tono) m.tono = c.tono; if (m.sonando) hablar(); },
+    config: async c => { if (c.voz != null) m.voz = c.voz; if (c.otras) m.otras = c.otras; if (c.vel) m.vel = c.vel; if (c.tono) m.tono = c.tono; if (m.sonando) hablar(); },
     temporizador: async t => {
       clearTimeout(m.reloj); m.fin = 0; m.pararEn = null;
       if (t.min > 0) { m.fin = Date.now() + t.min * 60000; m.reloj = setTimeout(() => { m.fin = 0; pausar(); emitir('temporizador', { fin: 0 }); }, t.min * 60000); }

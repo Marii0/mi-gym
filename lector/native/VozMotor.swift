@@ -26,6 +26,12 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
     private(set) var sonando = false
     private var actual: AVSpeechUtterance?
     private var voz: AVSpeechSynthesisVoice?
+    // Pedazos de oraciones en otro idioma: índice de la oración → (inicio, largo, idioma)
+    private var partes: [Int: [(o: Int, n: Int, l: String)]] = [:]
+    private var otras: [String: AVSpeechSynthesisVoice] = [:]
+    private var segmentos: [(texto: String, o: Int, voz: AVSpeechSynthesisVoice?)] = []
+    private var seg = 0
+    private var desfase = 0
     private var vel: Float = 1
     private var tono: Float = 1
     private var reloj: Timer?
@@ -68,11 +74,14 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
 
     // MARK: - Libro
 
-    func cargar(libro: String, oraciones: [String], titulo: String, autor: String, portada: String, capitulos: [(String, Int)]) {
+    func cargar(libro: String, oraciones: [String], titulo: String, autor: String, portada: String, capitulos: [(String, Int)],
+                partes: [Int: [(o: Int, n: Int, l: String)]]) {
         detenerHabla()
         sonando = false
+        actual = nil
         self.libro = libro
         self.oraciones = oraciones
+        self.partes = partes
         self.titulo = titulo
         self.autor = autor
         self.capitulos = capitulos.map { (titulo: $0.0, inicio: $0.1) }
@@ -89,8 +98,13 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
         actualizarPantallaBloqueo()
     }
 
-    func config(voz id: String?, vel: Float?, tono: Float?) {
+    func config(voz id: String?, vel: Float?, tono: Float?, otras ids: [String: String]?) {
         if let id = id { voz = id.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: id) }
+        if let ids = ids {
+            var r: [String: AVSpeechSynthesisVoice] = [:]
+            for (l, vid) in ids { if let v = AVSpeechSynthesisVoice(identifier: vid) { r[l] = v } }
+            otras = r
+        }
         if let v = vel { self.vel = max(0.4, min(v, 3.5)) }
         if let t = tono { self.tono = max(0.5, min(t, 2.0)) }
         if sonando { hablarActual() } else { actual = nil; detenerHabla() }
@@ -191,25 +205,63 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
         if sint.isSpeaking || sint.isPaused { sint.stopSpeaking(at: .immediate) }
     }
 
+    // Parte la oración: lo que está en otro idioma lo dice la voz de ese idioma.
+    private func armarSegmentos() {
+        let texto = oraciones[i]
+        let t = texto as NSString
+        var r: [(texto: String, o: Int, voz: AVSpeechSynthesisVoice?)] = []
+        func agregar(_ a: Int, _ b: Int, _ v: AVSpeechSynthesisVoice?) {
+            guard b > a else { return }
+            let pedazo = t.substring(with: NSRange(location: a, length: b - a))
+            if pedazo.rangeOfCharacter(from: .alphanumerics) == nil { return }
+            r.append((texto: pedazo, o: a, voz: v))
+        }
+        if let ps = partes[i], !ps.isEmpty {
+            var pos = 0
+            for p in ps.sorted(by: { $0.o < $1.o }) {
+                let a = max(p.o, pos), b = min(p.o + p.n, t.length)
+                if a >= b { continue }
+                agregar(pos, a, voz)
+                agregar(a, b, otras[p.l] ?? voz)
+                pos = b
+            }
+            agregar(pos, t.length, voz)
+        }
+        segmentos = r.isEmpty ? [(texto: texto, o: 0, voz: voz)] : r
+        seg = 0
+    }
+
     private func hablarActual() {
         guard i < oraciones.count else { terminar(); return }
-        let u = AVSpeechUtterance(string: oraciones[i])
-        if let v = voz { u.voice = v }
-        u.rate = VozMotor.tasa(vel)
-        u.pitchMultiplier = tono
-        u.postUtteranceDelay = 0.02
-        actual = u
-        detenerHabla()
-        DispatchQueue.main.async { [weak self] in
-            guard let s = self, s.actual === u, s.sonando else { return }
-            s.sint.speak(u)
-        }
+        armarSegmentos()
+        decirSegmento(detener: true)
         aviso?("oracion", ["i": i])
         actualizarPantallaBloqueo()
     }
 
+    private func decirSegmento(detener: Bool) {
+        let s = segmentos[seg]
+        let u = AVSpeechUtterance(string: s.texto)
+        if let v = s.voz { u.voice = v }
+        u.rate = VozMotor.tasa(vel)
+        u.pitchMultiplier = tono
+        u.postUtteranceDelay = seg == segmentos.count - 1 ? 0.02 : 0
+        actual = u
+        desfase = s.o
+        if detener { detenerHabla() }
+        DispatchQueue.main.async { [weak self] in
+            guard let yo = self, yo.actual === u, yo.sonando else { return }
+            yo.sint.speak(u)
+        }
+    }
+
     private func termino(_ u: AVSpeechUtterance) {
         guard u === actual, sonando else { return }
+        if seg + 1 < segmentos.count {
+            seg += 1
+            decirSegmento(detener: false)
+            return
+        }
         if let p = pararEn, i >= p {
             pararEn = nil
             i = limitar(i + 1)
@@ -388,7 +440,7 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
         guard synthesizer === sint else { return }
         DispatchQueue.main.async { [weak self] in
             guard let s = self, utterance === s.actual else { return }
-            s.aviso?("palabra", ["i": s.i, "ini": characterRange.location, "len": characterRange.length])
+            s.aviso?("palabra", ["i": s.i, "ini": s.desfase + characterRange.location, "len": characterRange.length])
         }
     }
 }

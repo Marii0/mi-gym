@@ -254,3 +254,10 @@ svg { display: block; }
 @keyframes latido { 0%, 100% { transform: scale(1); opacity: .9; } 50% { transform: scale(1.08); opacity: 1; } }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+/* Palabras en otro idioma dentro del texto */
+.ext { text-decoration: underline dotted; text-decoration-color: var(--acento); text-underline-offset: .22em; text-decoration-thickness: 1.5px; }
+.interruptor { width: 50px; height: 30px; border-radius: 15px; background: rgba(127, 127, 127, .3); position: relative; flex: none; transition: background .3s; }
+.interruptor i { position: absolute; top: 2px; left: 2px; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .3); transition: transform .4s var(--resorte); }
+.interruptor.on { background: #5BBE73; }
+.interruptor.on i { transform: translateX(20px); }

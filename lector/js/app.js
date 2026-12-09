@@ -1,10 +1,10 @@
 // Mi Lector: biblioteca, lector con resaltado y reproductor.
 import * as DB from './db.js';
 import { importar } from './importar.js';
-import { dividir } from './texto.js';
+import { dividir, detectar, cargarDiccionarios, IDIOMAS_DETECTABLES } from './texto.js';
 import { Voz } from './voz.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const LPS = 14.5;          // letras por segundo a velocidad 1× (para estimar tiempos)
 const BL = 40;             // párrafos por bloque al pintar el texto
 
@@ -36,7 +36,7 @@ const LLENOS = new Set(['play', 'pausa', 'puntos']);
 const ico = (n, cls = '') => '<svg class="ico ' + (LLENOS.has(n) ? 'lleno ' : '') + cls + '" viewBox="0 0 24 24" aria-hidden="true">' + IC[n] + '</svg>';
 
 // ---------- Ajustes ----------
-const DEF = { genero: 'f', voces: {}, vel: 1, tono: 1, letra: 20, fuente: 'serif', tema: 'oscuro', inter: 1.62 };
+const DEF = { genero: 'f', voces: {}, vel: 1, tono: 1, letra: 20, fuente: 'serif', tema: 'oscuro', inter: 1.62, mezcla: true };
 let A = (() => { try { return Object.assign({}, DEF, JSON.parse(localStorage.getItem('milector.ajustes')) || {}); } catch (e) { return { ...DEF }; } })();
 const guardarAj = () => { try { localStorage.setItem('milector.ajustes', JSON.stringify(A)); } catch (e) { /* lleno */ } };
 
@@ -70,7 +70,8 @@ function portadaHtml(m) {
   return '<div class="portada gen" style="background:linear-gradient(160deg,hsl(' + h + ' 42% 40%),hsl(' + ((h + 35) % 360) + ' 48% 18%))"><span class="gl"></span><span class="gt">' + esc(m.titulo) + '</span><span class="ga">' + esc(m.autor || '') + '</span></div>';
 }
 const NOMBRE_REGION = { MX: 'México', ES: 'España', US: 'Estados Unidos', AR: 'Argentina', CO: 'Colombia', CL: 'Chile', GB: 'Reino Unido', AU: 'Australia', IE: 'Irlanda', IN: 'India', ZA: 'Sudáfrica', CA: 'Canadá', BR: 'Brasil', PT: 'Portugal', FR: 'Francia', BE: 'Bélgica', CH: 'Suiza', IT: 'Italia', DE: 'Alemania', AT: 'Austria', NZ: 'Nueva Zelanda', SC: 'Escocia', '419': 'Latinoamérica' };
-const IDIOMAS = { es: 'Español', en: 'English', pt: 'Português', fr: 'Français', it: 'Italiano', de: 'Deutsch' };
+const IDIOMAS = { es: 'Español', en: 'Inglés', fr: 'Francés', pt: 'Portugués', it: 'Italiano', de: 'Alemán' };
+const nombreIdioma = l => IDIOMAS[l] || (l || '').toUpperCase();
 const CALIDAD = ['Clásica', 'Básica', 'Mejorada', 'Premium'];
 const region = id => { const r = (/[-_]([A-Za-z0-9]+)$/.exec(id) || [])[1]; return r ? (NOMBRE_REGION[r.toUpperCase()] || r.toUpperCase()) : ''; };
 
@@ -93,7 +94,48 @@ function vozPara(idioma, genero) {
 }
 const idiomaLibro = () => (L && L.meta.idioma) || 'es';
 const vozActual = () => voces.find(v => v.id === vozPara(idiomaLibro(), A.genero));
-const configVoz = () => ({ voz: vozPara(idiomaLibro(), A.genero), vel: A.vel, tono: A.tono });
+function configVoz() {
+  const B = idiomaLibro(), otras = {};
+  ((L && L.usados) || []).forEach(l => { if (l !== B) { const id = vozPara(l, A.genero); if (id) otras[l] = id; } });
+  return { voz: vozPara(B, A.genero), vel: A.vel, tono: A.tono, otras };
+}
+
+// Pedazos de cada oración que están en otro idioma (los lee una voz de ese idioma).
+function calcularPartes() {
+  const B = idiomaLibro();
+  const otros = IDIOMAS_DETECTABLES.filter(x => x !== B);
+  const partes = {}, cuenta = {};
+  if (A.mezcla) {
+    L.ors.forEach((o, k) => {
+      let s = detectar(o.t, B, otros);
+      const par = L.par[o.p];
+      if (par.l) for (const [po, pn, pl] of par.l) {
+        const a = Math.max(po - o.ini, 0), b = Math.min(po + pn - o.ini, o.t.length);
+        if (b <= a || pl === B) continue;
+        s = s.filter(x => x.o + x.n <= a || x.o >= b);
+        s.push({ o: a, n: b - a, l: pl });
+      }
+      if (s.length) {
+        partes[k] = s.sort((x, y) => x.o - y.o);
+        s.forEach(x => { cuenta[x.l] = (cuenta[x.l] || 0) + 1; });
+      }
+    });
+  }
+  L.partes = partes; L.cuenta = cuenta; L.usados = Object.keys(cuenta);
+}
+
+async function recargarMotor() {
+  if (!L) return;
+  calcularPartes();
+  if (vista === 'lector') { pintarAlrededor(est.i); marcar(est.i, true); }
+  if (est.cargado === L.meta.id) {
+    const sonaba = est.sonando;
+    est.cargado = '';
+    await asegurarCargado();
+    if (sonaba) await Voz.reproducir(est.i); else await Voz.saltar(est.i);
+  }
+  pintarChips();
+}
 
 // ---------- Inicio ----------
 async function iniciar() {
@@ -212,7 +254,7 @@ async function importarUno(f) {
     libros.push(meta);
     h.cerrar();
     pintarBiblio();
-    toast('Listo: ' + meta.titulo + ' · ' + tiempo(total / LPS) + ' de audio');
+    toast('Listo: ' + meta.titulo + ' · en ' + nombreIdioma(meta.idioma).toLowerCase() + ' · ' + tiempo(total / LPS) + ' de audio');
   } catch (err) {
     console.error(err);
     const m = err && err.message;
@@ -237,7 +279,9 @@ async function cargarLibro(id) {
   const ultimo = Math.max(0, ors.length - 1);
   const caps = (t.capitulos || []).map(x => ({ t: x.t, n: x.n || 0, i: Math.min(primera[x.p] != null ? primera[x.p] : 0, ultimo) }))
     .filter((x, k, arr) => k === 0 || x.i !== arr[k - 1].i || x.t !== arr[k - 1].t);
-  L = { meta, par: t.parrafos, ors, primera, acum, total: c, caps, nb: Math.ceil(t.parrafos.length / BL) };
+  L = { meta, par: t.parrafos, ors, primera, acum, total: c, caps, nb: Math.ceil(t.parrafos.length / BL), partes: {}, cuenta: {}, usados: [] };
+  if (A.mezcla) await cargarDiccionarios();
+  calcularPartes();
   let pos = meta.pos || { i: 0, t: 0 };
   try { const pn = await Voz.posicion(id); if (pn && pn.t > (pos.t || 0)) pos = pn; } catch (e) { /* sin posición nativa */ }
   est.i = Math.min(Math.max(pos.i || 0, 0), ultimo);
@@ -248,7 +292,8 @@ async function asegurarCargado() {
   if (est.cargado === L.meta.id) return;
   const e = await Voz.estado().catch(() => ({}));
   if (e.sonando && e.libro !== L.meta.id) await Voz.pausar();
-  await Voz.cargar({ libro: L.meta.id, oraciones: L.ors.map(o => o.t), titulo: L.meta.titulo, autor: L.meta.autor, portada: L.meta.portada || '', capitulos: L.caps.map(c => ({ t: c.t, i: c.i })) });
+  await Voz.cargar({ libro: L.meta.id, oraciones: L.ors.map(o => o.t), titulo: L.meta.titulo, autor: L.meta.autor, portada: L.meta.portada || '', capitulos: L.caps.map(c => ({ t: c.t, i: c.i })),
+    partes: Object.keys(L.partes).map(k => ({ i: +k, s: L.partes[k].map(x => [x.o, x.n, x.l]) })) });
   await Voz.config(configVoz());
   est.cargado = L.meta.id;
 }
@@ -372,11 +417,22 @@ function htmlBloque(b) {
     pgAnt = par.pg;
     let k = L.primera[p];
     const s = [];
-    while (k < L.ors.length && L.ors[k].p === p) { s.push('<span class="o" data-i="' + k + '">' + esc(L.ors[k].t) + '</span>'); k++; }
+    while (k < L.ors.length && L.ors[k].p === p) { s.push('<span class="o" data-i="' + k + '">' + htmlOracion(k) + '</span>'); k++; }
     if (s.length) h += '<p' + (par.h ? ' class="h"' : '') + '>' + s.join(' ') + '</p>';
   }
   if (b === L.nb - 1) h += '<div class="fin-libro">' + ico('libro', '') + '<p>Fin del libro</p></div>';
   return h + '</section>';
+}
+function htmlOracion(k) {
+  const t = L.ors[k].t, ps = L.partes[k];
+  if (!ps) return esc(t);
+  let h = '', pos = 0;
+  for (const x of ps) {
+    if (x.o < pos) continue;
+    h += esc(t.slice(pos, x.o)) + '<span class="ext" lang="' + x.l + '" data-l="' + x.l.toUpperCase() + '">' + esc(t.slice(x.o, x.o + x.n)) + '</span>';
+    pos = x.o + x.n;
+  }
+  return h + esc(t.slice(pos));
 }
 const bloqueDe = i => Math.floor((L.ors[i] ? L.ors[i].p : 0) / BL);
 function pintarAlrededor(i) {
@@ -441,12 +497,18 @@ function marcar(i, inmediato) {
 
 function palabra(d) {
   if (vista !== 'lector' || d.i !== est.i || !window.Highlight || !window.CSS || !CSS.highlights) return;
-  const sp = spanDe(d.i); if (!sp || !sp.firstChild) return;
-  const n = sp.firstChild.length;
-  const ini = Math.min(d.ini, n), fin = Math.min(d.ini + Math.max(d.len, 1), n);
-  try { const r = new Range(); r.setStart(sp.firstChild, ini); r.setEnd(sp.firstChild, fin); CSS.highlights.set('palabra', new Highlight(r)); } catch (e) { /* rango fuera */ }
+  const sp = spanDe(d.i); if (!sp) return;
+  const a = puntoEn(sp, d.ini), b = puntoEn(sp, d.ini + Math.max(d.len, 1));
+  if (!a || !b) return;
+  try { const r = new Range(); r.setStart(a[0], a[1]); r.setEnd(b[0], b[1]); CSS.highlights.set('palabra', new Highlight(r)); } catch (e) { /* rango fuera */ }
 }
 
+function puntoEn(sp, off) {
+  const w = document.createTreeWalker(sp, NodeFilter.SHOW_TEXT);
+  let n, acc = 0, ult = null;
+  while ((n = w.nextNode())) { if (off <= acc + n.length) return [n, off - acc]; acc += n.length; ult = n; }
+  return ult ? [ult, ult.length] : null;
+}
 function pintarRango() {
   const p = $('#prog'); if (!p) return;
   p.style.setProperty('--p', (+p.value / Math.max(1, +p.max) * 100) + '%');
@@ -588,38 +650,76 @@ function moverSegmento(btn) {
 
 // Voz
 function hojaVoz() {
-  const pintar = () => {
-    const idi = idiomaLibro();
-    const disponibles = Object.keys(IDIOMAS).filter(k => voces.some(v => (v.idioma || '').toLowerCase().startsWith(k)));
-    if (!disponibles.includes(idi)) disponibles.unshift(idi);
+  let modo = '';   // '' = voz del libro; 'en', 'fr'… = voz para las palabras en ese idioma
+  const filaVoz = (v, sel) => '<div class="fila' + (v.id === sel ? ' sel' : '') + '" role="button" data-a="elegir" data-v="' + esc(v.id) + '">' +
+    '<button class="escuchar" data-a="oir" data-v="' + esc(v.id) + '" aria-label="Escuchar">' + ico('bocina') + '</button>' +
+    '<div class="txt"><b>' + esc(v.nombre) + '</b><span>' + esc(region(v.idioma)) + '</span></div>' +
+    '<span class="insignia q' + v.calidad + '">' + CALIDAD[v.calidad] + '</span><svg class="ico marca" viewBox="0 0 24 24">' + IC.check + '</svg></div>';
+  const listaVoces = idi => {
     let lista = candidatas(idi, A.genero);
-    const sinGenero = !lista.length;
-    if (sinGenero) lista = candidatas(idi, null);
-    const sel = vozPara(idi, A.genero);
+    let h = '';
+    if (!lista.length) {
+      lista = candidatas(idi, null);
+      h += '<p class="nota">' + (lista.length ? 'No hay voces de ' + (A.genero === 'f' ? 'mujer' : 'hombre') + ' en ' + nombreIdioma(idi).toLowerCase() + ' en tu iPhone. Estas son las que hay:'
+        : 'Tu iPhone no tiene voces en ' + nombreIdioma(idi).toLowerCase() + '. Descárgalas en Ajustes › Accesibilidad › Contenido leído › Voces.') + '</p>';
+    }
+    return h + '<div class="lista">' + lista.map(v => filaVoz(v, vozPara(idi, A.genero))).join('') + '</div>';
+  };
+  const pintar = () => {
+    if (modo) {
+      return '<button class="fila" data-a="modo" data-v="" style="margin-bottom:6px">' + ico('atras') + '<div class="txt"><b>Voz para palabras en ' + nombreIdioma(modo).toLowerCase() + '</b>' +
+        '<span>En este libro hay ' + (L.cuenta[modo] || 0) + ' pedazos en ' + nombreIdioma(modo).toLowerCase() + '</span></div></button>' +
+        segmento([['f', 'Mujer'], ['m', 'Hombre']], A.genero, 'genero') + listaVoces(modo);
+    }
+    const idi = idiomaLibro();
+    const opciones = IDIOMAS_DETECTABLES.slice();
+    if (!opciones.includes(idi)) opciones.push(idi);
     let h = segmento([['f', 'Mujer'], ['m', 'Hombre']], A.genero, 'genero');
-    h += '<div class="etq">Idioma de la lectura</div><div class="chips-lin">' + disponibles.map(k => '<button data-a="idioma" data-v="' + k + '" aria-pressed="' + (k === idi) + '">' + (IDIOMAS[k] || k) + '</button>').join('') + '</div>';
-    if (sinGenero) h += '<p class="nota">No hay voces de ' + (A.genero === 'f' ? 'mujer' : 'hombre') + ' en este idioma en tu iPhone. Estas son las que hay:</p>';
-    if (!voces.length) h += '<p class="nota">No encontré voces en este dispositivo.</p>';
-    h += '<div class="lista">' + lista.map(v => '<div class="fila' + (v.id === sel ? ' sel' : '') + '" role="button" data-a="elegir" data-v="' + esc(v.id) + '">' +
-      '<button class="escuchar" data-a="oir" data-v="' + esc(v.id) + '" aria-label="Escuchar">' + ico('bocina') + '</button>' +
-      '<div class="txt"><b>' + esc(v.nombre) + '</b><span>' + esc(region(v.idioma)) + '</span></div>' +
-      '<span class="insignia q' + v.calidad + '">' + CALIDAD[v.calidad] + '</span><svg class="ico marca" viewBox="0 0 24 24">' + IC.check + '</svg></div>').join('') + '</div>';
+    h += '<div class="etq">Idioma del libro</div><div class="chips-lin">' + opciones.map(k => '<button data-a="idioma" data-v="' + k + '" aria-pressed="' + (k === idi) + '">' + nombreIdioma(k) + '</button>').join('') + '</div>';
+    h += listaVoces(idi);
+    // Otros idiomas
+    const otros = [...new Set(IDIOMAS_DETECTABLES.concat(L.usados || []))].filter(l => l !== idi);
+    const resumen = (L.usados || []).filter(l => l !== idi).map(l => L.cuenta[l] + ' en ' + nombreIdioma(l).toLowerCase()).join(' y ');
+    h += '<div class="etq" style="margin-top:18px">Palabras en otros idiomas</div>' +
+      '<button class="fila" data-a="mezcla"><div class="txt"><b>Leerlas con su propio acento</b><span>' +
+      (A.mezcla ? (resumen ? 'Encontré ' + resumen : 'No encontré frases en otro idioma') : 'Apagado: todo se lee en ' + nombreIdioma(idi).toLowerCase()) + '</span></div>' +
+      '<span class="interruptor' + (A.mezcla ? ' on' : '') + '"><i></i></span></button>';
+    if (A.mezcla) h += '<div class="lista">' + otros.map(l => {
+      const v = voces.find(x => x.id === vozPara(l, A.genero));
+      return '<button class="fila" data-a="modo" data-v="' + l + '"><div class="txt"><b>' + nombreIdioma(l) + '</b><span>' + (v ? esc(v.nombre) + ' · ' + esc(region(v.idioma)) : 'Sin voz instalada') + '</span></div>' +
+        '<svg class="ico" viewBox="0 0 24 24" style="transform:rotate(180deg);opacity:.5">' + IC.atras + '</svg></button>';
+    }).join('') + '</div>';
     h += '<p class="nota">¿Suena muy robótica? En el iPhone ve a <b>Ajustes › Accesibilidad › Contenido leído › Voces</b>, elige el idioma y descarga una voz <b>Mejorada</b> o <b>Premium</b>. Se bajan una sola vez y después funcionan sin internet. Al regresar aquí ya te aparecen.</p>';
     return h;
   };
-  const muestra = v => (v.idioma || '').startsWith('en') ? 'Hi, I\'m ' + v.nombre + '. This is how your book will sound.' : (v.idioma || '').startsWith('pt') ? 'Olá, eu sou ' + v.nombre + '. Assim vai soar o seu livro.' : 'Hola, soy ' + v.nombre + '. Así sonaría tu libro.';
-  const aplicar = () => { Voz.config(configVoz()); pintarChips(); };
+  const muestra = v => (v.idioma || '').startsWith('en') ? 'Hi, I\'m ' + v.nombre + '. This is how your book will sound.'
+    : (v.idioma || '').startsWith('fr') ? 'Bonjour, je suis ' + v.nombre + '. Voici comment sonnera votre livre.'
+    : (v.idioma || '').startsWith('pt') ? 'Olá, eu sou ' + v.nombre + '. Assim vai soar o seu livro.' : 'Hola, soy ' + v.nombre + '. Así sonaría tu libro.';
+  const aplicar = () => { if (est.cargado === L.meta.id) Voz.config(configVoz()); pintarChips(); };
   hoja({
     titulo: 'Voz', cuerpo: pintar(),
     alAccion: async (a, el, h) => {
       if (a === 'genero') { moverSegmento(el); A.genero = el.dataset.v; guardarAj(); aplicar(); setTimeout(() => h.poner(pintar()), 260); }
-      else if (a === 'idioma') { L.meta.idioma = el.dataset.v; DB.guardarLibro(L.meta).catch(() => {}); aplicar(); h.poner(pintar()); }
+      else if (a === 'modo') { modo = el.dataset.v; h.poner(pintar()); h.cuerpo.scrollTop = 0; }
+      else if (a === 'idioma') {
+        L.meta.idioma = el.dataset.v; DB.guardarLibro(L.meta).catch(() => {});
+        h.poner(pintar());
+        await recargarMotor(); aplicar(); h.poner(pintar());
+      }
+      else if (a === 'mezcla') {
+        A.mezcla = !A.mezcla; guardarAj();
+        el.querySelector('.interruptor').classList.toggle('on', A.mezcla);
+        if (A.mezcla) await cargarDiccionarios();
+        await recargarMotor(); aplicar();
+        setTimeout(() => h.poner(pintar()), 250);
+      }
       else if (a === 'oir') { const v = voces.find(x => x.id === el.dataset.v); if (v) Voz.probar({ voz: v.id, texto: muestra(v), vel: A.vel }); }
       else if (a === 'elegir') {
         const v = voces.find(x => x.id === el.dataset.v); if (!v) return;
+        const idi = modo || idiomaLibro();
         const g = v.genero === 'f' || v.genero === 'm' ? v.genero : A.genero;
-        A.voces[idiomaLibro() + '-' + g] = v.id; A.genero = g; guardarAj(); aplicar();
-        h.el.querySelectorAll('.fila').forEach(f => f.classList.toggle('sel', f === el));
+        A.voces[idi + '-' + g] = v.id; if (!modo) A.genero = g; guardarAj(); aplicar();
+        h.el.querySelectorAll('.fila[data-a=elegir]').forEach(f => f.classList.toggle('sel', f === el));
         if (!est.sonando) Voz.probar({ voz: v.id, texto: muestra(v), vel: A.vel });
       }
     }
@@ -744,9 +844,15 @@ function menuLibro(id) {
   let confirmar = false;
   const cuerpo = '<div style="display:flex;gap:14px;align-items:center;margin-bottom:14px"><div style="width:56px">' + portadaHtml(b) + '</div><div><b style="font-size:17px">' + esc(b.titulo) + '</b>' +
     '<div class="nota" style="margin:4px 0 0">' + (b.tipo || '').toUpperCase() + (b.paginas ? ' · ' + b.paginas + ' páginas' : '') + ' · ' + tiempo((b.total || 0) / LPS) + ' de audio</div></div></div>' +
+    '<div class="etq">Idioma del libro</div>' + segmento(IDIOMAS_DETECTABLES.map(l => [l, nombreIdioma(l)]), b.idioma, 'idioma') +
     '<div class="lista"><button class="fila" data-a="inicio">' + ico('inicio') + '<div class="txt"><b>Empezar desde el inicio</b></div></button>' +
     '<button class="fila peligro" data-a="borrar">' + ico('basura') + '<div class="txt"><b id="b-txt">Quitar de la biblioteca</b></div></button></div>';
   hoja({ titulo: 'Libro', cuerpo, alAccion: async (a, el, h) => {
+    if (a === 'idioma') {
+      moverSegmento(el); b.idioma = el.dataset.v; await DB.guardarLibro(b);
+      if (L && L.meta.id === id) { await recargarMotor(); if (est.cargado === id) Voz.config(configVoz()); }
+      toast('Se leerá en ' + nombreIdioma(b.idioma).toLowerCase());
+    }
     if (a === 'inicio') {
       b.pos = { i: 0, t: Date.now(), c: 0 }; b.pct = 0; await DB.guardarLibro(b);
       if (L && L.meta.id === id) { est.i = 0; if (est.cargado === id) await Voz.saltar(0); }
