@@ -29,6 +29,8 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
     // Pedazos de oraciones en otro idioma: índice de la oración → (inicio, largo, idioma)
     private var partes: [Int: [(o: Int, n: Int, l: String)]] = [:]
     private var otras: [String: AVSpeechSynthesisVoice] = [:]
+    // Cómo se dice la oración cuando trae palabras en otro idioma reescritas para la voz del libro
+    private var dichos: [Int: String] = [:]
     private var segmentos: [(texto: String, o: Int, voz: AVSpeechSynthesisVoice?)] = []
     private var seg = 0
     private var desfase = 0
@@ -75,13 +77,14 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
     // MARK: - Libro
 
     func cargar(libro: String, oraciones: [String], titulo: String, autor: String, portada: String, capitulos: [(String, Int)],
-                partes: [Int: [(o: Int, n: Int, l: String)]]) {
+                partes: [Int: [(o: Int, n: Int, l: String)]], dichos: [Int: String]) {
         detenerHabla()
         sonando = false
         actual = nil
         self.libro = libro
         self.oraciones = oraciones
         self.partes = partes
+        self.dichos = dichos
         self.titulo = titulo
         self.autor = autor
         self.capitulos = capitulos.map { (titulo: $0.0, inicio: $0.1) }
@@ -207,7 +210,7 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
 
     // Parte la oración: lo que está en otro idioma lo dice la voz de ese idioma.
     private func armarSegmentos() {
-        let texto = oraciones[i]
+        let texto = dichos[i] ?? oraciones[i]
         let t = texto as NSString
         var r: [(texto: String, o: Int, voz: AVSpeechSynthesisVoice?)] = []
         func agregar(_ a: Int, _ b: Int, _ v: AVSpeechSynthesisVoice?) {

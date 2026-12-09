@@ -157,3 +157,38 @@ export function detectar(texto, B, otros = IDIOMAS_DETECTABLES) {
   for (const r of res) if (!fin.some(f => r.o < f.o + f.n && f.o < r.o + r.n)) fin.push(r);
   return fin.sort((p, q) => p.o - q.o).map(r => ({ o: r.o, n: r.n, l: r.l }));
 }
+
+// ---------- Pronunciación con la misma voz ----------
+// vendor/pronuncia/xx.txt dice cómo sonaría cada palabra escrita "a la española" (weekend → uíkend),
+// para que la voz en español la pronuncie bien sin cambiar de voz.
+const PRON = {};
+export function ponerPronunciacion(l, texto) {
+  const m = new Map();
+  texto.split('\n').forEach(x => { const t = x.indexOf('\t'); if (t > 0) m.set(x.slice(0, t), x.slice(t + 1)); });
+  PRON[l] = m;
+}
+export async function cargarPronunciacion(langs = ['en', 'fr']) {
+  await Promise.all(langs.filter(l => !(l in PRON)).map(async l => {
+    try { ponerPronunciacion(l, await (await fetch(new URL('../vendor/pronuncia/' + l + '.txt', import.meta.url))).text()); }
+    catch (e) { PRON[l] = null; }
+  }));
+}
+export const sabePronunciar = l => !!PRON[l];
+
+const ELISION = /^(l|d|j|c|n|s|m|t|qu)'/;
+const ELISION_DICHA = { l: 'l', d: 'd', j: 'y', c: 's', n: 'n', s: 's', m: 'm', t: 't', qu: 'k' };
+function unaPalabra(w, l) {
+  const d = PRON[l]; if (!d) return null;
+  const x = w.toLowerCase().replace(/’/g, "'");
+  if (d.has(x)) return d.get(x);
+  if (l === 'fr') { const m = ELISION.exec(x); if (m && d.has(x.slice(m[0].length))) return ELISION_DICHA[m[1]] + d.get(x.slice(m[0].length)); }
+  if (l === 'en' && /'s$/.test(x) && d.has(x.slice(0, -2))) return d.get(x.slice(0, -2)) + 's';
+  return null;
+}
+// Regresa el texto como lo debe decir la voz en español, o null si no conoce ninguna palabra.
+export function pronunciar(texto, l) {
+  if (!PRON[l]) return null;
+  let alguna = false;
+  const r = texto.replace(/\p{L}+(?:['’]\p{L}+)*/gu, w => { const p = unaPalabra(w, l); if (p) { alguna = true; return p; } return w; });
+  return alguna ? r : null;
+}

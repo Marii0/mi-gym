@@ -42,6 +42,14 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "1.2.0",
+          "date": "2026-12-09",
+          "localizedDescription": "Las palabras en inglés o francés dentro de un libro en español las dice la misma voz, bien pronunciadas («weekend» suena «uíkend»). Se puede cambiar a «Voz del idioma» en Voz.",
+          "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/lector/MiLector.ipa",
+          "size": 3213264,
+          "minOSVersion": "14.0"
+        },
+        {
           "version": "1.1.0",
           "date": "2026-12-09",
           "localizedDescription": "Varios idiomas: escoges si el libro está en español, inglés o francés, y las palabras o frases en otro idioma se leen con una voz de ese idioma (se ven subrayadas).",

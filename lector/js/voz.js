@@ -42,7 +42,7 @@ function motorNativo(P) {
 // ---------- Motor del navegador (para probar en la compu) ----------
 function motorWeb() {
   const ss = window.speechSynthesis;
-  const m = { libro: '', ors: [], partes: {}, otras: {}, segs: [], seg: 0, i: 0, sonando: false, voz: '', vel: 1, tono: 1, u: null, reloj: null, fin: 0, pararEn: null, simulado: null };
+  const m = { libro: '', ors: [], dichos: {}, partes: {}, otras: {}, segs: [], seg: 0, i: 0, sonando: false, voz: '', vel: 1, tono: 1, u: null, reloj: null, fin: 0, pararEn: null, simulado: null };
   const vozDe = id => ss && ss.getVoices().find(v => v.voiceURI === id || v.name === id);
   const guardar = () => { try { localStorage.setItem('milector.pos.' + m.libro, JSON.stringify({ i: m.i, t: Date.now() })); } catch (e) { /* lleno */ } };
   const siguiente = () => {
@@ -54,7 +54,7 @@ function motorWeb() {
   };
   // Parte la oración en pedazos: los que están en otro idioma los dice la voz de ese idioma.
   const armar = () => {
-    const t = m.ors[m.i], ps = m.partes[m.i], r = [];
+    const t = m.dichos[m.i] || m.ors[m.i], ps = m.partes[m.i], r = [];
     const agregar = (a, b, voz) => { if (b > a && /[\p{L}\p{N}]/u.test(t.slice(a, b))) r.push({ t: t.slice(a, b), o: a, voz }); };
     let pos = 0;
     (ps || []).forEach(([o, n, l]) => { const a = Math.max(o, pos), b = Math.min(o + n, t.length); if (a >= b) return; agregar(pos, a, m.voz); agregar(a, b, m.otras[l] || m.voz); pos = b; });
@@ -96,7 +96,7 @@ function motorWeb() {
       if (ss.getVoices().length) listo();
       else { ss.onvoiceschanged = listo; setTimeout(listo, 1200); }
     }),
-    cargar: async d => { m.libro = d.libro; m.ors = d.oraciones; m.partes = {}; (d.partes || []).forEach(p => { m.partes[p.i] = p.s; }); m.i = Math.min(m.i, m.ors.length - 1); },
+    cargar: async d => { m.libro = d.libro; m.ors = d.oraciones; m.partes = {}; (d.partes || []).forEach(p => { m.partes[p.i] = p.s; }); m.dichos = {}; (d.dichos || []).forEach(p => { m.dichos[p.i] = p.t; }); m.i = Math.min(m.i, m.ors.length - 1); },
     reproducir: async desde => { if (desde != null) m.i = desde; m.sonando = true; emitir('estado', { sonando: true, i: m.i }); hablar(); },
     pausar: async () => pausar(),
     continuar: async () => { m.sonando = true; emitir('estado', { sonando: true, i: m.i }); hablar(); },

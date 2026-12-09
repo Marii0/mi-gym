@@ -60,8 +60,12 @@ public class VozPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             if !lista.isEmpty { partes[Int(k)] = lista }
         }
+        var dichos: [Int: String] = [:]
+        for x in (o["dichos"] as? [Any] ?? []) {
+            if let d = x as? [String: Any], let k = numero(d["i"]), let t = d["t"] as? String { dichos[Int(k)] = t }
+        }
         DispatchQueue.main.async {
-            VozMotor.shared.cargar(libro: libro, oraciones: oraciones, titulo: titulo, autor: autor, portada: portada, capitulos: caps, partes: partes)
+            VozMotor.shared.cargar(libro: libro, oraciones: oraciones, titulo: titulo, autor: autor, portada: portada, capitulos: caps, partes: partes, dichos: dichos)
             call.resolve(["i": VozMotor.shared.i])
         }
     }

@@ -1,10 +1,10 @@
 // Mi Lector: biblioteca, lector con resaltado y reproductor.
 import * as DB from './db.js';
 import { importar } from './importar.js';
-import { dividir, detectar, cargarDiccionarios, IDIOMAS_DETECTABLES } from './texto.js';
+import { dividir, detectar, cargarDiccionarios, IDIOMAS_DETECTABLES, cargarPronunciacion, pronunciar } from './texto.js';
 import { Voz } from './voz.js';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const LPS = 14.5;          // letras por segundo a velocidad 1× (para estimar tiempos)
 const BL = 40;             // párrafos por bloque al pintar el texto
 
@@ -36,7 +36,7 @@ const LLENOS = new Set(['play', 'pausa', 'puntos']);
 const ico = (n, cls = '') => '<svg class="ico ' + (LLENOS.has(n) ? 'lleno ' : '') + cls + '" viewBox="0 0 24 24" aria-hidden="true">' + IC[n] + '</svg>';
 
 // ---------- Ajustes ----------
-const DEF = { genero: 'f', voces: {}, vel: 1, tono: 1, letra: 20, fuente: 'serif', tema: 'oscuro', inter: 1.62, mezcla: true };
+const DEF = { genero: 'f', voces: {}, vel: 1, tono: 1, letra: 20, fuente: 'serif', tema: 'oscuro', inter: 1.62, mezcla: true, pronuncia: 'misma' };
 let A = (() => { try { return Object.assign({}, DEF, JSON.parse(localStorage.getItem('milector.ajustes')) || {}); } catch (e) { return { ...DEF }; } })();
 const guardarAj = () => { try { localStorage.setItem('milector.ajustes', JSON.stringify(A)); } catch (e) { /* lleno */ } };
 
@@ -96,7 +96,7 @@ const idiomaLibro = () => (L && L.meta.idioma) || 'es';
 const vozActual = () => voces.find(v => v.id === vozPara(idiomaLibro(), A.genero));
 function configVoz() {
   const B = idiomaLibro(), otras = {};
-  ((L && L.usados) || []).forEach(l => { if (l !== B) { const id = vozPara(l, A.genero); if (id) otras[l] = id; } });
+  ((L && L.usadosVoz) || []).forEach(l => { if (l !== B) { const id = vozPara(l, A.genero); if (id) otras[l] = id; } });
   return { voz: vozPara(B, A.genero), vel: A.vel, tono: A.tono, otras };
 }
 
@@ -122,6 +122,36 @@ function calcularPartes() {
     });
   }
   L.partes = partes; L.cuenta = cuenta; L.usados = Object.keys(cuenta);
+  // Con "misma voz": lo que está en otro idioma se reescribe para que la voz del libro lo pronuncie bien.
+  L.dichos = {}; L.mapas = {}; L.voz = {};
+  const misma = A.pronuncia === 'misma' && B === 'es';
+  for (const k in partes) {
+    const t = L.ors[k].t;
+    let d = '', pos = 0, cambio = false;
+    const mapa = [], resto = [];
+    const tramo = (a, b, dicho) => { const d0 = d.length; d += dicho != null ? dicho : t.slice(a, b); mapa.push([d0, d.length - d0, a, b - a, dicho != null ? 1 : 0]); };
+    for (const x of partes[k]) {
+      if (x.o < pos) continue;
+      tramo(pos, x.o, null);
+      const r = misma ? pronunciar(t.slice(x.o, x.o + x.n), x.l) : null;
+      if (r) { tramo(x.o, x.o + x.n, r); cambio = true; }
+      else { resto.push({ o: d.length, n: x.n, l: x.l }); tramo(x.o, x.o + x.n, null); }
+      pos = x.o + x.n;
+    }
+    tramo(pos, t.length, null);
+    if (cambio) { L.dichos[k] = d; L.mapas[k] = mapa; }
+    if (resto.length) L.voz[k] = resto;
+  }
+  L.usadosVoz = [...new Set(Object.values(L.voz).flat().map(x => x.l))];
+}
+// Pasa una posición de lo que dijo la voz a la posición en el texto que se ve.
+function posicionVista(i, ini, len) {
+  const mapa = L && L.mapas[i];
+  if (!mapa) return { ini, len };
+  for (const [d0, dn, o0, on, cambio] of mapa) {
+    if (ini >= d0 && ini < d0 + dn) return cambio ? { ini: o0, len: on } : { ini: o0 + (ini - d0), len: Math.min(len, o0 + on - (o0 + ini - d0)) };
+  }
+  return { ini, len };
 }
 
 async function recargarMotor() {
@@ -279,8 +309,8 @@ async function cargarLibro(id) {
   const ultimo = Math.max(0, ors.length - 1);
   const caps = (t.capitulos || []).map(x => ({ t: x.t, n: x.n || 0, i: Math.min(primera[x.p] != null ? primera[x.p] : 0, ultimo) }))
     .filter((x, k, arr) => k === 0 || x.i !== arr[k - 1].i || x.t !== arr[k - 1].t);
-  L = { meta, par: t.parrafos, ors, primera, acum, total: c, caps, nb: Math.ceil(t.parrafos.length / BL), partes: {}, cuenta: {}, usados: [] };
-  if (A.mezcla) await cargarDiccionarios();
+  L = { meta, par: t.parrafos, ors, primera, acum, total: c, caps, nb: Math.ceil(t.parrafos.length / BL), partes: {}, cuenta: {}, usados: [], dichos: {}, mapas: {}, voz: {}, usadosVoz: [] };
+  if (A.mezcla) await Promise.all([cargarDiccionarios(), cargarPronunciacion()]);
   calcularPartes();
   let pos = meta.pos || { i: 0, t: 0 };
   try { const pn = await Voz.posicion(id); if (pn && pn.t > (pos.t || 0)) pos = pn; } catch (e) { /* sin posición nativa */ }
@@ -293,7 +323,8 @@ async function asegurarCargado() {
   const e = await Voz.estado().catch(() => ({}));
   if (e.sonando && e.libro !== L.meta.id) await Voz.pausar();
   await Voz.cargar({ libro: L.meta.id, oraciones: L.ors.map(o => o.t), titulo: L.meta.titulo, autor: L.meta.autor, portada: L.meta.portada || '', capitulos: L.caps.map(c => ({ t: c.t, i: c.i })),
-    partes: Object.keys(L.partes).map(k => ({ i: +k, s: L.partes[k].map(x => [x.o, x.n, x.l]) })) });
+    partes: Object.keys(L.voz).map(k => ({ i: +k, s: L.voz[k].map(x => [x.o, x.n, x.l]) })),
+    dichos: Object.keys(L.dichos).map(k => ({ i: +k, t: L.dichos[k] })) });
   await Voz.config(configVoz());
   est.cargado = L.meta.id;
 }
@@ -498,7 +529,8 @@ function marcar(i, inmediato) {
 function palabra(d) {
   if (vista !== 'lector' || d.i !== est.i || !window.Highlight || !window.CSS || !CSS.highlights) return;
   const sp = spanDe(d.i); if (!sp) return;
-  const a = puntoEn(sp, d.ini), b = puntoEn(sp, d.ini + Math.max(d.len, 1));
+  const v = posicionVista(d.i, d.ini, d.len);
+  const a = puntoEn(sp, v.ini), b = puntoEn(sp, v.ini + Math.max(v.len, 1));
   if (!a || !b) return;
   try { const r = new Range(); r.setStart(a[0], a[1]); r.setEnd(b[0], b[1]); CSS.highlights.set('palabra', new Highlight(r)); } catch (e) { /* rango fuera */ }
 }
@@ -681,9 +713,13 @@ function hojaVoz() {
     const otros = [...new Set(IDIOMAS_DETECTABLES.concat(L.usados || []))].filter(l => l !== idi);
     const resumen = (L.usados || []).filter(l => l !== idi).map(l => L.cuenta[l] + ' en ' + nombreIdioma(l).toLowerCase()).join(' y ');
     h += '<div class="etq" style="margin-top:18px">Palabras en otros idiomas</div>' +
-      '<button class="fila" data-a="mezcla"><div class="txt"><b>Leerlas con su propio acento</b><span>' +
+      '<button class="fila" data-a="mezcla"><div class="txt"><b>Pronunciarlas bien</b><span>' +
       (A.mezcla ? (resumen ? 'Encontré ' + resumen : 'No encontré frases en otro idioma') : 'Apagado: todo se lee en ' + nombreIdioma(idi).toLowerCase()) + '</span></div>' +
       '<span class="interruptor' + (A.mezcla ? ' on' : '') + '"><i></i></span></button>';
+    if (A.mezcla) h += segmento([['misma', 'Misma voz'], ['voz', 'Voz del idioma']], A.pronuncia, 'pronuncia') +
+      '<p class="nota" style="margin-top:-6px">' + (A.pronuncia === 'misma'
+        ? (idi === 'es' ? 'La voz del libro las dice bien pronunciadas («weekend» suena «uíkend»). Si no conoce una palabra, la dice la voz de su idioma:' : 'Con la misma voz solo funciona en libros en español; aquí se usa la voz de cada idioma:')
+        : 'Las dice una voz de ese idioma, con su acento:') + '</p>';
     if (A.mezcla) h += '<div class="lista">' + otros.map(l => {
       const v = voces.find(x => x.id === vozPara(l, A.genero));
       return '<button class="fila" data-a="modo" data-v="' + l + '"><div class="txt"><b>' + nombreIdioma(l) + '</b><span>' + (v ? esc(v.nombre) + ' · ' + esc(region(v.idioma)) : 'Sin voz instalada') + '</span></div>' +
@@ -709,10 +745,11 @@ function hojaVoz() {
       else if (a === 'mezcla') {
         A.mezcla = !A.mezcla; guardarAj();
         el.querySelector('.interruptor').classList.toggle('on', A.mezcla);
-        if (A.mezcla) await cargarDiccionarios();
+        if (A.mezcla) await Promise.all([cargarDiccionarios(), cargarPronunciacion()]);
         await recargarMotor(); aplicar();
         setTimeout(() => h.poner(pintar()), 250);
       }
+      else if (a === 'pronuncia') { moverSegmento(el); A.pronuncia = el.dataset.v; guardarAj(); await recargarMotor(); aplicar(); setTimeout(() => h.poner(pintar()), 250); }
       else if (a === 'oir') { const v = voces.find(x => x.id === el.dataset.v); if (v) Voz.probar({ voz: v.id, texto: muestra(v), vel: A.vel }); }
       else if (a === 'elegir') {
         const v = voces.find(x => x.id === el.dataset.v); if (!v) return;
@@ -883,3 +920,4 @@ async function hojaAjustes() {
 }
 
 iniciar();
+window.miLector = { libro: () => L, ajustes: () => A }; // para revisar desde la consola
