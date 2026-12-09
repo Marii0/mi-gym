@@ -16,7 +16,7 @@ App de iPhone que lee en voz alta tus libros (PDF, EPUB o TXT). Todo pasa dentro
 
 ## Sincronizar con el Kindle (KOReader)
 
-Usa la función **Sincronización de progreso** que ya trae KOReader y su servidor gratuito (`sync.koreader.rocks`), o uno propio.
+Usa la función **Sincronización de progreso** que ya viene en KOReader y su servidor gratuito (`sync.koreader.rocks`), o uno propio.
 
 1. En Mi Lector: Ajustes › Kindle · KOReader › escribe usuario y contraseña › **Crear cuenta** (o **Iniciar sesión** si ya tienes).
 2. En el Kindle: abre un libro › menú de arriba › herramientas (llave) › Sincronización de progreso › Registrarse / Iniciar sesión con el mismo usuario. Deja «Coincidencia de documentos» en **Binario**.
