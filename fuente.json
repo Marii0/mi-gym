@@ -1,7 +1,7 @@
 {
-  "name": "My Gym",
+  "name": "Apps de Mario",
   "identifier": "io.github.marii0.migym.fuente",
-  "subtitle": "La app de gym de Mario y Andrea",
+  "subtitle": "My Gym y Mi Lector",
   "iconURL": "https://raw.githubusercontent.com/Marii0/mi-gym/main/icons/icon-512.png",
   "tintColor": "#84B03C",
   "apps": [
@@ -22,6 +22,31 @@
           "localizedDescription": "Cardio con tiempo fijo en minutos y distancia en millas o kilómetros (se elige en Ajustes). Dibujos nuevos de remo en máquina y press de hombro con mancuernas.",
           "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/ios/MiGym.ipa",
           "size": 8851985,
+          "minOSVersion": "14.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    },
+    {
+      "name": "Mi Lector",
+      "bundleIdentifier": "io.github.marii0.milector",
+      "developerName": "Mario",
+      "subtitle": "Tus libros en voz alta, sin internet",
+      "localizedDescription": "Agrega un PDF, EPUB o TXT y escúchalo con voz de mujer o de hombre. Funciona sin internet y con la pantalla bloqueada, resalta lo que va leyendo, recuerda dónde te quedaste y tiene velocidad, índice y temporizador para dormir.",
+      "iconURL": "https://raw.githubusercontent.com/Marii0/mi-gym/main/lector/icons/icon-512.png",
+      "tintColor": "#EAA75C",
+      "category": "reference",
+      "screenshots": [],
+      "versions": [
+        {
+          "version": "1.0.0",
+          "date": "2026-12-09",
+          "localizedDescription": "Primera versión: biblioteca, lector con resaltado, voces del iPhone de mujer y hombre, velocidad, índice y temporizador.",
+          "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/lector/MiLector.ipa",
+          "size": 3500000,
           "minOSVersion": "14.0"
         }
       ],

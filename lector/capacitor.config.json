@@ -1,0 +1,11 @@
+{
+  "appId": "io.github.marii0.milector",
+  "appName": "Mi Lector",
+  "webDir": "www",
+  "backgroundColor": "#14120F",
+  "ios": {
+    "contentInset": "never",
+    "scrollEnabled": false,
+    "backgroundColor": "#14120F"
+  }
+}

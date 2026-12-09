@@ -1,0 +1,70 @@
+# Compila Mi Lector (la app de audiolibros) en una Mac de GitHub y publica MiLector.ipa
+# en "Releases" con la etiqueta "lector". El .ipa sale sin firma: SideStore lo firma al instalarlo.
+name: Mi Lector para iPhone
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/lector.yml'
+      - 'lector/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lector
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: lector
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Instalar Capacitor
+        run: npm install --no-audit --no-fund
+
+      - name: Generar el proyecto de iOS
+        run: npm run ios
+
+      - name: Compilar sin firma
+        run: |
+          set -o pipefail
+          xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Release \
+            -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build > build.log 2>&1 || { grep -n "error:" build.log | head -40; tail -40 build.log; exit 1; }
+          tail -3 build.log
+
+      - name: Empaquetar MiLector.ipa
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qry MiLector.ipa Payload
+          ls -la MiLector.ipa
+          echo "TAMANO=$(stat -f%z MiLector.ipa)" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MiLector-ipa
+          path: lector/MiLector.ipa
+
+      - name: Publicar la descarga
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete lector --yes --cleanup-tag || true
+          sleep 3
+          gh release create lector MiLector.ipa --target "$GITHUB_SHA" --title "Mi Lector para iPhone" \
+            --notes "MiLector.ipa sin firma (${TAMANO} bytes). Se instala con SideStore desde la fuente de este repositorio."

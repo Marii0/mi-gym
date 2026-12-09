@@ -1,0 +1,46 @@
+# Mi Lector
+
+App de iPhone que lee en voz alta tus libros (PDF, EPUB o TXT). Todo pasa dentro del teléfono: no necesita internet ni cuentas.
+
+## Qué hace
+
+- Biblioteca con portadas, avance de cada libro y el tiempo que falta.
+- Lector con la oración actual resaltada (y la palabra, en iOS 17.2 o más nuevo). Tocas cualquier oración y empieza a leer desde ahí.
+- Voz de mujer o de hombre, con las voces del propio iPhone. Se elige el idioma de la lectura por libro.
+- Sigue leyendo con la pantalla bloqueada. Se controla desde la pantalla de bloqueo y los audífonos (pausa, ±15 segundos y capítulo siguiente o anterior).
+- Velocidad de 0.5× a 3×, índice de capítulos (o de páginas en los PDF que no traen índice) y temporizador para dormir (minutos o fin del capítulo).
+- Temas oscuro, sepia, claro y negro, con tamaño de letra y espacio entre líneas.
+- Guarda dónde te quedaste, también si cierras la app.
+
+## Voces más naturales
+
+Las voces "Básicas" suenan robóticas. En el iPhone ve a **Ajustes › Accesibilidad › Contenido leído › Voces › Español** y descarga las que digan **Mejorada** o **Premium** (por ejemplo Paulina o Mónica de mujer, y Jorge o Juan de hombre). Se bajan una vez y después funcionan sin internet; la app las muestra solas.
+
+## Instalar
+
+La app se compila sola en GitHub cada vez que cambia algo en `lector/` (pestaña Actions) y queda en
+<https://github.com/Marii0/mi-gym/releases/download/lector/MiLector.ipa>.
+
+Aparece en SideStore dentro de la misma fuente de My Gym (`fuente.json`): abre SideStore › Browse, busca **Mi Lector** e instálala.
+Con un Apple ID gratuito caben 3 apps a la vez (contando SideStore).
+
+## Límites
+
+- Los PDF escaneados (hechos de fotos) no traen texto y no se pueden leer.
+- Los EPUB con candado (DRM, como los de Kindle o Apple Books) no se pueden abrir.
+- En los PDF con columnas o muchas tablas, el orden del texto puede salir revuelto.
+
+## Dónde está cada cosa
+
+| Archivo | Para qué |
+| --- | --- |
+| `js/app.js` | Pantallas y botones |
+| `js/importar.js` | Saca el texto, los capítulos y la portada de PDF, EPUB y TXT |
+| `js/texto.js` | Divide el texto en oraciones |
+| `js/voz.js` | Habla con el motor de voz (nativo en el iPhone, del navegador para probar) |
+| `js/db.js` | Guarda los libros en el teléfono |
+| `native/VozMotor.swift` | Motor de voz del iPhone: segundo plano, pantalla de bloqueo y audífonos |
+| `native/VozPlugin.swift` | Puente entre la app y el motor de voz |
+| `vendor/` | pdf.js (Mozilla, Apache 2.0) y JSZip (MIT) |
+
+Para probarla en la compu: abre la carpeta `lector` con Live Server en VS Code (usa las voces del navegador).

@@ -1,0 +1,779 @@
+// Mi Lector: biblioteca, lector con resaltado y reproductor.
+import * as DB from './db.js';
+import { importar } from './importar.js';
+import { dividir } from './texto.js';
+import { Voz } from './voz.js';
+
+const VERSION = '1.0.0';
+const LPS = 14.5;          // letras por segundo a velocidad 1× (para estimar tiempos)
+const BL = 40;             // párrafos por bloque al pintar el texto
+
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+const IC = {
+  play: '<path d="M8 5.6v12.8a1 1 0 0 0 1.53.85l10.2-6.4a1 1 0 0 0 0-1.7L9.53 4.75A1 1 0 0 0 8 5.6z"/>',
+  pausa: '<rect x="6" y="5" width="4.3" height="14" rx="1.4"/><rect x="13.7" y="5" width="4.3" height="14" rx="1.4"/>',
+  mas: '<path d="M12 5v14M5 12h14"/>',
+  atras: '<path d="M15 5l-7 7 7 7"/>',
+  indice: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
+  puntos: '<circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/>',
+  luna: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+  vel: '<path d="M12 14l4-5"/><path d="M4.6 18a9 9 0 1 1 14.8 0"/>',
+  voz: '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  antes: '<path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"/><path d="M4 3.8v4.7h4.7"/><path d="M10.5 9.5v5M13.5 9.5v5"/>',
+  despues: '<path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5"/><path d="M20 3.8v4.7h-4.7"/><path d="M10.5 9.5v5M13.5 9.5v5"/>',
+  abajo: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  basura: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
+  ajustes: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>',
+  bocina: '<path d="M5 9.5v5h3.5L13 18V6L8.5 9.5H5z"/><path d="M16.5 9a4 4 0 0 1 0 6"/>',
+  libro: '<path d="M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5z"/><path d="M12 6.5v13"/>',
+  inicio: '<path d="M6 5v14M18 6l-8 6 8 6V6z"/>',
+  hoja: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>'
+};
+const LLENOS = new Set(['play', 'pausa', 'puntos']);
+const ico = (n, cls = '') => '<svg class="ico ' + (LLENOS.has(n) ? 'lleno ' : '') + cls + '" viewBox="0 0 24 24" aria-hidden="true">' + IC[n] + '</svg>';
+
+// ---------- Ajustes ----------
+const DEF = { genero: 'f', voces: {}, vel: 1, tono: 1, letra: 20, fuente: 'serif', tema: 'oscuro', inter: 1.62 };
+let A = (() => { try { return Object.assign({}, DEF, JSON.parse(localStorage.getItem('milector.ajustes')) || {}); } catch (e) { return { ...DEF }; } })();
+const guardarAj = () => { try { localStorage.setItem('milector.ajustes', JSON.stringify(A)); } catch (e) { /* lleno */ } };
+
+// ---------- Estado ----------
+let libros = [];
+let voces = [];
+let L = null;                 // libro abierto
+const est = { sonando: false, i: 0, fin: 0, pararEn: null, cargado: '' };
+let vista = 'biblio';
+let seguir = true, usuario = false;
+
+// ---------- Utilidades ----------
+function tiempo(seg) {
+  const m = Math.round(Math.max(0, seg) / 60);
+  if (m < 1) return 'menos de 1 min';
+  const h = Math.floor(m / 60), r = m % 60;
+  return h ? h + ' h' + (r ? ' ' + r + ' min' : '') : m + ' min';
+}
+const fmtVel = v => (+v).toFixed(2).replace(/0$/, '');
+const restanteDe = (total, c, vel = A.vel) => (total - c) / (LPS * vel);
+let tToast;
+function toast(t) {
+  const el = $('#toast'); el.textContent = t; el.classList.add('ver');
+  clearTimeout(tToast); tToast = setTimeout(() => el.classList.remove('ver'), 2600);
+}
+function vibrar() { try { const H = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Haptics; if (H) H.impact({ style: 'LIGHT' }); } catch (e) { /* sin vibración */ } }
+function hue(t) { let h = 0; for (const c of String(t)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
+function portadaHtml(m) {
+  if (m.portada) return '<div class="portada"><img src="' + m.portada + '" alt="" loading="lazy"></div>';
+  const h = hue(m.titulo);
+  return '<div class="portada gen" style="background:linear-gradient(160deg,hsl(' + h + ' 42% 40%),hsl(' + ((h + 35) % 360) + ' 48% 18%))"><span class="gl"></span><span class="gt">' + esc(m.titulo) + '</span><span class="ga">' + esc(m.autor || '') + '</span></div>';
+}
+const NOMBRE_REGION = { MX: 'México', ES: 'España', US: 'Estados Unidos', AR: 'Argentina', CO: 'Colombia', CL: 'Chile', GB: 'Reino Unido', AU: 'Australia', IE: 'Irlanda', IN: 'India', ZA: 'Sudáfrica', CA: 'Canadá', BR: 'Brasil', PT: 'Portugal', FR: 'Francia', BE: 'Bélgica', CH: 'Suiza', IT: 'Italia', DE: 'Alemania', AT: 'Austria', NZ: 'Nueva Zelanda', SC: 'Escocia', '419': 'Latinoamérica' };
+const IDIOMAS = { es: 'Español', en: 'English', pt: 'Português', fr: 'Français', it: 'Italiano', de: 'Deutsch' };
+const CALIDAD = ['Clásica', 'Básica', 'Mejorada', 'Premium'];
+const region = id => { const r = (/[-_]([A-Za-z0-9]+)$/.exec(id) || [])[1]; return r ? (NOMBRE_REGION[r.toUpperCase()] || r.toUpperCase()) : ''; };
+
+// ---------- Voces ----------
+const PREF_REGION = { es: ['es-MX', 'es-US', 'es-419', 'es-CO', 'es-AR', 'es-ES'], en: ['en-US', 'en-GB', 'en-AU'] };
+function candidatas(idioma, genero) {
+  let c = voces.filter(v => (v.idioma || '').toLowerCase().startsWith(idioma));
+  if (genero) c = c.filter(v => v.genero === genero);
+  const pref = PREF_REGION[idioma] || [];
+  const rango = v => { const k = pref.findIndex(r => (v.idioma || '').toLowerCase() === r.toLowerCase()); return k < 0 ? 50 : k; };
+  return c.sort((a, b) => (b.calidad - a.calidad) || (rango(a) - rango(b)) || a.nombre.localeCompare(b.nombre));
+}
+function vozPara(idioma, genero) {
+  const g = A.voces[idioma + '-' + genero];
+  if (g && voces.some(v => v.id === g)) return g;
+  const c = candidatas(idioma, genero);
+  if (c.length) return c[0].id;
+  const otra = candidatas(idioma, null);
+  return otra.length ? otra[0].id : '';
+}
+const idiomaLibro = () => (L && L.meta.idioma) || 'es';
+const vozActual = () => voces.find(v => v.id === vozPara(idiomaLibro(), A.genero));
+const configVoz = () => ({ voz: vozPara(idiomaLibro(), A.genero), vel: A.vel, tono: A.tono });
+
+// ---------- Inicio ----------
+async function iniciar() {
+  try { libros = await DB.libros(); } catch (e) { libros = []; }
+  try { voces = await Voz.voces(); } catch (e) { voces = []; }
+  pintarBiblio();
+  try {
+    const e = await Voz.estado();
+    if (e && e.libro && libros.some(b => b.id === e.libro)) {
+      await cargarLibro(e.libro);
+      est.cargado = e.libro; est.i = e.i; est.sonando = !!e.sonando; est.fin = e.fin || 0;
+      pintarBiblio();
+    }
+  } catch (e) { /* sin estado */ }
+  setTimeout(() => { const a = $('.arranque'); if (a) { a.classList.add('fuera'); setTimeout(() => a.remove(), 700); } }, 350);
+}
+
+// ---------- Biblioteca ----------
+function pintarBiblio() {
+  let v = $('#biblio');
+  if (!v) {
+    v = document.createElement('section');
+    v.id = 'biblio'; v.className = 'vista';
+    $('#app').appendChild(v);
+    v.addEventListener('click', clicBiblio);
+  }
+  const orden = [...libros].sort((a, b) => (b.abierto || 0) - (a.abierto || 0) || b.creado - a.creado);
+  const ultimo = orden.find(b => b.abierto);
+  const con = L && (est.sonando || est.cargado === L.meta.id);
+  let h = '<header class="cab" id="cab-b"><span class="chico">Biblioteca</span><button class="redondo" data-a="ajustes" aria-label="Ajustes">' + ico('ajustes') + '</button></header>';
+  h += '<div class="desliza" id="sc-b"><h1 class="titulo-grande">Biblioteca</h1>';
+  if (!libros.length) {
+    h += '<div class="vacio"><svg class="dibujo" viewBox="0 0 160 120" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--acento)">' +
+      '<path d="M80 34c-14-10-34-12-52-8v62c18-4 38-2 52 8 14-10 34-12 52-8V26c-18-4-38-2-52 8z"/><path d="M80 34v62"/>' +
+      '<path d="M126 18c6 6 6 18 0 24M136 10c11 11 11 30 0 41" opacity=".7"/><path d="M40 46h26M40 56h26M40 66h18M94 46h26M94 56h26M94 66h18" opacity=".45"/></svg>' +
+      '<h2>Tus libros, en voz alta</h2><p>Agrega un PDF, EPUB o TXT y escúchalo con la voz que quieras, sin internet y con la pantalla bloqueada.</p>' +
+      '<button class="boton" data-a="importar">' + ico('mas') + 'Agregar libro</button></div>';
+  } else {
+    if (ultimo) {
+      const pct = Math.round((ultimo.pct || 0) * 100);
+      const rest = ultimo.total ? tiempo(restanteDe(ultimo.total, (ultimo.pos && ultimo.pos.c) || 0)) : '';
+      const sonandoEste = L && L.meta.id === ultimo.id && est.sonando;
+      h += '<div class="continuar" role="button" data-a="abrir" data-id="' + ultimo.id + '">' +
+        (ultimo.portada ? '<div class="fondo-borroso" style="background-image:url(' + ultimo.portada + ')"></div>' : '') +
+        portadaHtml(ultimo) + '<div class="info"><span class="eti">Seguir escuchando</span><b>' + esc(ultimo.titulo) + '</b><span class="sub">' + pct + ' %' + (rest ? ' · faltan ' + rest : '') + '</span>' +
+        '<div class="barra"><i style="width:' + pct + '%"></i></div></div>' +
+        '<button class="boton-play" data-a="play-libro" data-id="' + ultimo.id + '" aria-label="' + (sonandoEste ? 'Pausar' : 'Escuchar') + '">' + ico(sonandoEste ? 'pausa' : 'play') + '</button></div>';
+    }
+    h += '<div class="seccion-t">Mis libros · ' + libros.length + '</div><div class="rejilla">';
+    orden.forEach((b, k) => {
+      const pct = Math.round((b.pct || 0) * 100);
+      const sub = b.nuevo ? (b.tipo || '').toUpperCase() : (pct >= 99 ? 'Terminado' : pct + ' %');
+      h += '<button class="libro" data-a="abrir" data-id="' + b.id + '" style="animation-delay:' + Math.min(k * 45, 450) + 'ms">' + portadaHtml(b) +
+        (b.nuevo ? '<span class="nuevo">NUEVO</span>' : '') +
+        '<span class="mas" data-a="menu-libro" data-id="' + b.id + '" role="button" aria-label="Opciones">' + ico('puntos') + '</span>' +
+        '<div class="barra"><i style="width:' + pct + '%"></i></div><b>' + esc(b.titulo) + '</b><span class="sub">' + esc(b.autor ? b.autor + ' · ' : '') + sub + '</span></button>';
+    });
+    h += '</div>';
+  }
+  h += '</div>';
+  if (libros.length) h += '<button class="fab" data-a="importar" aria-label="Agregar libro">' + ico('mas') + '</button>';
+  if (con) h += miniHtml();
+  v.className = 'vista' + (con ? ' con-mini' : '') + (vista === 'lector' ? ' atras' : '');
+  const scAnt = $('#sc-b') ? $('#sc-b').scrollTop : 0;
+  v.innerHTML = h;
+  const sc = $('#sc-b'); sc.scrollTop = scAnt;
+  const cab = $('#cab-b');
+  sc.addEventListener('scroll', () => cab.classList.toggle('solida', sc.scrollTop > 36), { passive: true });
+  cab.classList.toggle('solida', sc.scrollTop > 36);
+}
+
+function miniHtml() {
+  const cap = capituloDe(est.i);
+  return '<div class="mini' + (est.sonando ? '' : ' pausa') + '" id="mini" role="button" data-a="abrir" data-id="' + L.meta.id + '">' + portadaHtml(L.meta) +
+    '<div class="info"><b>' + esc(L.meta.titulo) + '</b><span>' + esc(cap ? cap.t : Math.round(est.i / Math.max(1, L.ors.length - 1) * 100) + ' %') + '</span></div>' +
+    '<span class="ondas"><i></i><i></i><i></i></span>' +
+    '<button class="boton-play" data-a="play-libro" data-id="' + L.meta.id + '" aria-label="' + (est.sonando ? 'Pausar' : 'Escuchar') + '">' + ico(est.sonando ? 'pausa' : 'play') + '</button></div>';
+}
+
+async function clicBiblio(e) {
+  const el = e.target.closest('[data-a]'); if (!el) return;
+  const a = el.dataset.a, id = el.dataset.id;
+  if (a === 'importar') { $('#archivo').value = ''; $('#archivo').click(); }
+  else if (a === 'abrir') abrirLector(id);
+  else if (a === 'menu-libro') { e.stopPropagation(); menuLibro(id); }
+  else if (a === 'ajustes') hojaAjustes();
+  else if (a === 'play-libro') {
+    e.stopPropagation(); vibrar();
+    if (!L || L.meta.id !== id) await cargarLibro(id);
+    await alternar();
+    pintarBiblio();
+  }
+}
+
+// ---------- Importar ----------
+$('#archivo').addEventListener('change', async e => {
+  const archivos = Array.from(e.target.files || []);
+  for (const f of archivos) await importarUno(f);
+});
+
+async function importarUno(f) {
+  const h = hoja({
+    titulo: 'Agregando libro', fija: true,
+    cuerpo: '<div class="progreso-imp"><svg class="libro-gira ico" viewBox="0 0 24 24">' + IC.libro + '</svg><p style="text-align:center;color:var(--texto);font-weight:600;margin-top:8px">' + esc(f.name) + '</p>' +
+      '<div class="barra"><i id="imp-b" style="width:2%"></i></div><p id="imp-t">Abriendo…</p></div>'
+  });
+  try {
+    const r = await importar(f, (x, msg) => { const b = $('#imp-b'), t = $('#imp-t'); if (b) b.style.width = Math.round(x * 100) + '%'; if (t) t.textContent = msg; });
+    const { ors } = dividir(r.parrafos);
+    if (!ors.length) throw new Error('vacio');
+    const total = ors.reduce((s, o) => s + o.t.length, 0);
+    const id = 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const meta = { id, titulo: r.titulo, autor: r.autor || '', tipo: r.tipo, idioma: r.idioma, portada: r.portada || '', creado: Date.now(), abierto: 0,
+      total, nOr: ors.length, paginas: r.paginas || 0, pos: { i: 0, t: 0, c: 0 }, pct: 0, nuevo: true };
+    await DB.guardarNuevo(meta, { id, parrafos: r.parrafos, capitulos: r.capitulos });
+    libros.push(meta);
+    h.cerrar();
+    pintarBiblio();
+    toast('Listo: ' + meta.titulo + ' · ' + tiempo(total / LPS) + ' de audio');
+  } catch (err) {
+    console.error(err);
+    const m = err && err.message;
+    const msj = m === 'escaneado' ? 'Este PDF está hecho de fotos (escaneado), así que no trae texto que se pueda leer en voz alta.'
+      : m === 'formato' ? 'Solo puedo abrir archivos PDF, EPUB o TXT. Si el EPUB tiene candado (DRM), tampoco se puede abrir.'
+      : m === 'vacio' ? 'El archivo no trae texto para leer.'
+      : 'No pude leer este archivo. Puede estar dañado o protegido con contraseña.';
+    h.poner('<div class="progreso-imp"><p style="color:var(--texto);font-size:16px;line-height:1.5;margin-bottom:18px">' + esc(msj) + '</p><button class="boton" data-a="cerrar" style="width:100%;justify-content:center">Entendido</button></div>');
+    h.fija = false;
+  }
+}
+
+// ---------- Libro ----------
+async function cargarLibro(id) {
+  if (L && L.meta.id === id) return L;
+  const meta = libros.find(b => b.id === id);
+  const t = await DB.texto(id);
+  if (!meta || !t) throw new Error('sin libro');
+  const { ors, primera } = dividir(t.parrafos);
+  const acum = new Array(ors.length); let c = 0;
+  ors.forEach((o, k) => { acum[k] = c; c += o.t.length; });
+  const ultimo = Math.max(0, ors.length - 1);
+  const caps = (t.capitulos || []).map(x => ({ t: x.t, n: x.n || 0, i: Math.min(primera[x.p] != null ? primera[x.p] : 0, ultimo) }))
+    .filter((x, k, arr) => k === 0 || x.i !== arr[k - 1].i || x.t !== arr[k - 1].t);
+  L = { meta, par: t.parrafos, ors, primera, acum, total: c, caps, nb: Math.ceil(t.parrafos.length / BL) };
+  let pos = meta.pos || { i: 0, t: 0 };
+  try { const pn = await Voz.posicion(id); if (pn && pn.t > (pos.t || 0)) pos = pn; } catch (e) { /* sin posición nativa */ }
+  est.i = Math.min(Math.max(pos.i || 0, 0), ultimo);
+  return L;
+}
+
+async function asegurarCargado() {
+  if (est.cargado === L.meta.id) return;
+  const e = await Voz.estado().catch(() => ({}));
+  if (e.sonando && e.libro !== L.meta.id) await Voz.pausar();
+  await Voz.cargar({ libro: L.meta.id, oraciones: L.ors.map(o => o.t), titulo: L.meta.titulo, autor: L.meta.autor, portada: L.meta.portada || '', capitulos: L.caps.map(c => ({ t: c.t, i: c.i })) });
+  await Voz.config(configVoz());
+  est.cargado = L.meta.id;
+}
+
+async function alternar() {
+  if (!L) return;
+  if (est.sonando) { est.sonando = false; pintarPlay(); await Voz.pausar(); return; }
+  await asegurarCargado();
+  est.sonando = true; seguir = true; pintarPlay();
+  if (vista === 'lector') { marcar(est.i); }
+  await Voz.reproducir(est.i);
+}
+
+async function irA(i, sonar) {
+  if (!L) return;
+  est.i = Math.min(Math.max(i, 0), L.ors.length - 1);
+  seguir = true;
+  marcar(est.i);
+  guardarPos(true);
+  if (est.cargado === L.meta.id) await Voz.saltar(est.i);
+  if (sonar && !est.sonando) await alternar();
+}
+
+let tGuardar = 0;
+function guardarPos(ya) {
+  if (!L) return;
+  const m = L.meta;
+  m.pos = { i: est.i, t: Date.now(), c: L.acum[est.i] || 0 };
+  m.pct = L.ors.length > 1 ? est.i / (L.ors.length - 1) : 0;
+  m.total = L.total;
+  if (ya || Date.now() - tGuardar > 2500) { tGuardar = Date.now(); DB.guardarLibro(m).catch(() => {}); }
+}
+
+function capituloDe(i) {
+  if (!L || !L.caps.length) return null;
+  let r = null;
+  for (const c of L.caps) { if (c.i <= i) r = c; else break; }
+  return r;
+}
+const paginaDe = i => (L && L.ors[i] && L.par[L.ors[i].p].pg) || 0;
+
+// ---------- Lector ----------
+async function abrirLector(id) {
+  try { await cargarLibro(id); } catch (e) { toast('No encontré ese libro'); return; }
+  const m = L.meta;
+  m.abierto = Date.now(); if (m.nuevo) delete m.nuevo;
+  DB.guardarLibro(m).catch(() => {});
+  try {
+    const e = await Voz.estado();
+    if (e.libro === id) { est.cargado = id; est.i = e.i; est.sonando = !!e.sonando; est.fin = e.fin || 0; est.pararEn = e.pararEn != null ? e.pararEn : null; }
+  } catch (e) { /* sin estado */ }
+  vista = 'lector'; seguir = true;
+  let v = $('#lector');
+  if (v) v.remove();
+  v = document.createElement('section');
+  v.id = 'lector';
+  v.className = 'vista lector entra tema-' + A.tema + (est.sonando ? ' sonando' : '');
+  v.innerHTML =
+    '<header class="lec-cab"><button class="redondo" data-a="volver" aria-label="Biblioteca">' + ico('atras') + '</button>' +
+    '<div class="t"><b>' + esc(m.titulo) + '</b><span id="lec-cap"></span></div>' +
+    '<button class="redondo" data-a="indice" aria-label="Índice">' + ico('indice') + '</button><button class="redondo aa" data-a="texto" aria-label="Letra y colores">Aa</button></header>' +
+    '<div class="lec-scroll" id="ls"><article class="texto' + (A.fuente === 'sans' ? ' sans' : '') + '" id="art" lang="' + esc(m.idioma || 'es') + '"></article></div>' +
+    '<button class="volver-lectura" id="volver" data-a="seguir">' + ico('abajo') + 'Volver a donde va</button>' +
+    '<footer class="reproductor" id="rep">' +
+    '<input type="range" class="rango" id="prog" min="0" max="' + Math.max(1, L.ors.length - 1) + '" value="' + est.i + '" aria-label="Avance del libro">' +
+    '<div class="tiempos"><span id="t-izq"></span><span id="t-der"></span></div>' +
+    '<div class="controles"><button class="salto" data-a="ant" aria-label="Párrafo anterior">' + ico('antes') + '</button>' +
+    '<button class="play-grande" data-a="play" aria-label="Escuchar o pausar">' + ico('play', 'i-play') + ico('pausa', 'i-pausa') + '</button>' +
+    '<button class="salto" data-a="sig" aria-label="Párrafo siguiente">' + ico('despues') + '</button></div>' +
+    '<div class="chips"><button class="chip" data-a="vel" id="c-vel"></button><button class="chip" data-a="voz" id="c-voz"></button><button class="chip" data-a="dormir" id="c-dormir"></button></div>' +
+    '</footer>';
+  $('#app').appendChild(v);
+  setTimeout(() => v.classList.remove('entra'), 500);
+  $('#biblio').classList.add('atras');
+  aplicarTexto();
+  pintarAlrededor(est.i);
+  marcar(est.i, true);
+  pintarChips();
+  v.addEventListener('click', clicLector);
+  const sc = $('#ls');
+  ['touchstart', 'wheel', 'mousedown'].forEach(ev => sc.addEventListener(ev, () => { usuario = true; }, { passive: true }));
+  sc.addEventListener('scroll', alDesplazar, { passive: true });
+  const prog = $('#prog');
+  prog.addEventListener('input', () => {
+    const i = +prog.value; pintarRango();
+    const c = capituloDe(i), pg = paginaDe(i);
+    $('#lec-cap').textContent = c ? c.t : pg ? 'Página ' + pg : Math.round(i / Math.max(1, L.ors.length - 1) * 100) + ' %';
+    $('#t-izq').textContent = Math.round(i / Math.max(1, L.ors.length - 1) * 100) + ' %';
+  });
+  prog.addEventListener('change', () => irA(+prog.value));
+}
+
+function cerrarLector() {
+  const v = $('#lector'); if (!v) return;
+  vista = 'biblio';
+  v.classList.add('fuera');
+  $('#biblio').classList.remove('atras');
+  setTimeout(() => v.remove(), 460);
+  pintarBiblio();
+}
+
+function aplicarTexto() {
+  const art = $('#art'); if (!art) return;
+  art.style.setProperty('--letra', A.letra + 'px');
+  art.style.setProperty('--inter', A.inter);
+  art.classList.toggle('sans', A.fuente === 'sans');
+  const v = $('#lector');
+  v.className = v.className.replace(/\btema-\w+/, 'tema-' + A.tema);
+  document.querySelector('meta[name=theme-color]').setAttribute('content', { oscuro: '#14120F', sepia: '#F3EAD7', claro: '#FBFAF7', negro: '#000000' }[A.tema]);
+}
+
+// Pinta el texto por bloques: solo lo que está cerca de donde vas, para que los libros grandes no traben el teléfono.
+let bMin = 0, bMax = -1;
+function htmlBloque(b) {
+  const ini = b * BL, fin = Math.min(L.par.length, ini + BL);
+  let h = '<section data-b="' + b + '">';
+  let pgAnt = ini > 0 ? L.par[ini - 1].pg : L.par[0].pg;
+  for (let p = ini; p < fin; p++) {
+    const par = L.par[p];
+    if (L.meta.tipo === 'pdf' && par.pg && par.pg !== pgAnt) h += '<div class="pg">PÁGINA ' + par.pg + '</div>';
+    pgAnt = par.pg;
+    let k = L.primera[p];
+    const s = [];
+    while (k < L.ors.length && L.ors[k].p === p) { s.push('<span class="o" data-i="' + k + '">' + esc(L.ors[k].t) + '</span>'); k++; }
+    if (s.length) h += '<p' + (par.h ? ' class="h"' : '') + '>' + s.join(' ') + '</p>';
+  }
+  if (b === L.nb - 1) h += '<div class="fin-libro">' + ico('libro', '') + '<p>Fin del libro</p></div>';
+  return h + '</section>';
+}
+const bloqueDe = i => Math.floor((L.ors[i] ? L.ors[i].p : 0) / BL);
+function pintarAlrededor(i) {
+  const b = bloqueDe(i);
+  bMin = Math.max(0, b - 1); bMax = Math.min(L.nb - 1, b + 1);
+  let h = '';
+  for (let k = bMin; k <= bMax; k++) h += htmlBloque(k);
+  $('#art').innerHTML = h;
+}
+function extender() {
+  const sc = $('#ls'), art = $('#art'); if (!sc || !art) return;
+  if (sc.scrollTop < 1600 && bMin > 0) {
+    const h0 = sc.scrollHeight;
+    art.insertAdjacentHTML('afterbegin', htmlBloque(--bMin));
+    sc.scrollTop += sc.scrollHeight - h0;
+    if (bMax - bMin > 8) { art.lastElementChild.remove(); bMax--; }
+  }
+  if (sc.scrollTop + sc.clientHeight > sc.scrollHeight - 1600 && bMax < L.nb - 1) {
+    art.insertAdjacentHTML('beforeend', htmlBloque(++bMax));
+    if (bMax - bMin > 8) { const f = art.firstElementChild, hf = f.offsetHeight; f.remove(); bMin++; sc.scrollTop -= hf; }
+  }
+}
+function spanDe(i) { return $('#art') && $('#art').querySelector('.o[data-i="' + i + '"]'); }
+function visible(el) {
+  if (!el) return false;
+  const r = el.getBoundingClientRect();
+  return r.bottom > 80 && r.top < innerHeight - 220;
+}
+let rafDesp = 0;
+function alDesplazar() {
+  if (rafDesp) return;
+  rafDesp = requestAnimationFrame(() => {
+    rafDesp = 0;
+    extender();
+    if (usuario) {
+      seguir = visible(spanDe(est.i));
+      $('#volver').classList.toggle('ver', !seguir);
+    }
+  });
+}
+function llevar(sp, inmediato) {
+  const sc = $('#ls'); if (!sc || !sp) return;
+  const r = sp.getBoundingClientRect(), alto = innerHeight;
+  if (inmediato || r.top < 110 || r.bottom > alto - 250) {
+    usuario = false;
+    sc.scrollTo({ top: Math.max(0, sc.scrollTop + r.top - alto * 0.3), behavior: inmediato ? 'auto' : 'smooth' });
+    setTimeout(extender, inmediato ? 0 : 450);
+  }
+}
+
+function marcar(i, inmediato) {
+  if (vista !== 'lector' || !$('#art')) return;
+  const ant = $('#art').querySelector('.o.actual');
+  if (ant) ant.classList.remove('actual');
+  try { if (window.CSS && CSS.highlights) CSS.highlights.delete('palabra'); } catch (e) { /* sin resaltado por palabra */ }
+  let sp = spanDe(i);
+  if (!sp && seguir) { pintarAlrededor(i); sp = spanDe(i); inmediato = true; }
+  if (sp) { sp.classList.add('actual'); if (seguir) llevar(sp, inmediato); }
+  $('#volver').classList.toggle('ver', !seguir);
+  pintarProgreso();
+}
+
+function palabra(d) {
+  if (vista !== 'lector' || d.i !== est.i || !window.Highlight || !window.CSS || !CSS.highlights) return;
+  const sp = spanDe(d.i); if (!sp || !sp.firstChild) return;
+  const n = sp.firstChild.length;
+  const ini = Math.min(d.ini, n), fin = Math.min(d.ini + Math.max(d.len, 1), n);
+  try { const r = new Range(); r.setStart(sp.firstChild, ini); r.setEnd(sp.firstChild, fin); CSS.highlights.set('palabra', new Highlight(r)); } catch (e) { /* rango fuera */ }
+}
+
+function pintarRango() {
+  const p = $('#prog'); if (!p) return;
+  p.style.setProperty('--p', (+p.value / Math.max(1, +p.max) * 100) + '%');
+}
+function pintarProgreso() {
+  if (!L || !$('#prog')) return;
+  const n = Math.max(1, L.ors.length - 1);
+  const prog = $('#prog');
+  if (document.activeElement !== prog) { prog.value = est.i; pintarRango(); }
+  const c = capituloDe(est.i), pg = paginaDe(est.i);
+  $('#lec-cap').textContent = c ? c.t : pg ? 'Página ' + pg + ' de ' + (L.meta.paginas || '?') : '';
+  $('#t-izq').textContent = Math.round(est.i / n * 100) + ' %';
+  $('#t-der').textContent = 'faltan ' + tiempo(restanteDe(L.total, L.acum[est.i] || 0));
+}
+function pintarPlay() {
+  const v = $('#lector'); if (v) v.classList.toggle('sonando', est.sonando);
+  const mini = $('#mini');
+  if (mini) { mini.classList.toggle('pausa', !est.sonando); const b = mini.querySelector('.boton-play'); if (b) b.innerHTML = ico(est.sonando ? 'pausa' : 'play'); }
+  const cb = document.querySelector('.continuar .boton-play');
+  if (cb && L && cb.dataset.id === L.meta.id) cb.innerHTML = ico(est.sonando ? 'pausa' : 'play');
+}
+function pintarChips() {
+  if (!$('#c-vel')) return;
+  $('#c-vel').innerHTML = ico('vel') + '<span>' + fmtVel(A.vel) + '×</span>';
+  const v = vozActual();
+  $('#c-voz').innerHTML = ico('voz') + '<span>' + esc(v ? v.nombre : 'Voz') + '</span>';
+  const activo = est.fin > Date.now() || est.pararEn != null;
+  $('#c-dormir').classList.toggle('activo', activo);
+  $('#c-dormir').innerHTML = ico('luna') + '<span>' + (est.fin > Date.now() ? Math.ceil((est.fin - Date.now()) / 60000) + ' min' : est.pararEn != null ? 'Fin cap.' : 'Dormir') + '</span>';
+}
+setInterval(() => { if (vista === 'lector' && est.fin) { if (est.fin < Date.now()) est.fin = 0; pintarChips(); } }, 20000);
+
+function parrafoVecino(dir) {
+  const p = L.ors[est.i].p;
+  const iniActual = L.primera[p];
+  if (dir < 0 && est.i - iniActual > 1) return iniActual; // primero regresa al inicio del párrafo actual
+  let q = p + dir;
+  while (q >= 0 && q < L.par.length && (L.primera[q] >= L.ors.length || L.ors[L.primera[q]].p !== q)) q += dir;
+  if (q < 0) return 0;
+  if (q >= L.par.length) return L.ors.length - 1;
+  return L.primera[q];
+}
+
+async function clicLector(e) {
+  const el = e.target.closest('[data-a]');
+  if (!el) {
+    const o = e.target.closest('.o');
+    const sel = window.getSelection && String(window.getSelection());
+    if (o && !sel) { vibrar(); irA(+o.dataset.i); }
+    else if (!o && e.target.closest('.lec-scroll')) $('#lector').classList.toggle('inmersivo');
+    return;
+  }
+  const a = el.dataset.a;
+  if (a === 'volver') cerrarLector();
+  else if (a === 'play') { vibrar(); await alternar(); }
+  else if (a === 'ant' || a === 'sig') { vibrar(); irA(parrafoVecino(a === 'ant' ? -1 : 1)); }
+  else if (a === 'seguir') { seguir = true; usuario = false; const sp = spanDe(est.i); if (sp) llevar(sp); else marcar(est.i, true); $('#volver').classList.remove('ver'); }
+  else if (a === 'vel') hojaVelocidad();
+  else if (a === 'voz') hojaVoz();
+  else if (a === 'dormir') hojaDormir();
+  else if (a === 'indice') hojaIndice();
+  else if (a === 'texto') hojaTexto();
+}
+
+// ---------- Eventos de la voz ----------
+Voz.on('oracion', d => {
+  if (!L || (est.cargado && est.cargado !== L.meta.id)) return;
+  est.i = d.i;
+  marcar(d.i);
+  guardarPos(false);
+  const mini = $('#mini');
+  if (mini) { const c = capituloDe(est.i); mini.querySelector('.info span').textContent = c ? c.t : Math.round(est.i / Math.max(1, L.ors.length - 1) * 100) + ' %'; }
+});
+Voz.on('palabra', palabra);
+Voz.on('estado', d => {
+  est.sonando = !!d.sonando;
+  if (d.i != null && L && est.cargado === L.meta.id) est.i = d.i;
+  pintarPlay();
+  if (!est.sonando) guardarPos(true);
+  if (d.terminado) { toast('¡Terminaste el libro!'); if (vista === 'biblio') pintarBiblio(); }
+  if (vista === 'biblio' && !$('#mini') && est.sonando) pintarBiblio();
+});
+Voz.on('temporizador', () => { est.fin = 0; est.pararEn = null; pintarChips(); toast('Temporizador: lectura en pausa'); });
+
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !L) { if (L) guardarPos(true); return; }
+  try {
+    const e = await Voz.estado();
+    if (e.libro === L.meta.id) {
+      est.i = e.i; est.sonando = !!e.sonando; est.fin = e.fin || 0; est.pararEn = e.pararEn != null ? e.pararEn : null;
+      seguir = true; marcar(est.i, true); pintarPlay(); pintarChips(); guardarPos(true);
+      if (vista === 'biblio') pintarBiblio();
+    }
+  } catch (err) { /* sin estado */ }
+});
+
+// ---------- Hojas ----------
+function hoja({ titulo, cuerpo, alAccion, fija, listo }) {
+  const velo = document.createElement('div'); velo.className = 'velo';
+  const h = document.createElement('div'); h.className = 'hoja'; h.setAttribute('role', 'dialog');
+  h.innerHTML = '<div class="asa"></div><div class="h-cab"><h3>' + esc(titulo) + '</h3>' + (listo === false ? '' : fija ? '' : '<button class="listo" data-a="cerrar">Listo</button>') + '</div><div class="h-cuerpo"></div>';
+  const cuerpoEl = h.querySelector('.h-cuerpo');
+  cuerpoEl.innerHTML = cuerpo;
+  $('#hojas').append(velo, h);
+  requestAnimationFrame(() => requestAnimationFrame(() => { velo.classList.add('ver'); h.classList.add('ver'); }));
+  const obj = {
+    el: h, cuerpo: cuerpoEl, fija: !!fija,
+    poner(html) { cuerpoEl.innerHTML = html; },
+    cerrar() { velo.classList.remove('ver'); h.classList.remove('ver'); setTimeout(() => { velo.remove(); h.remove(); }, 480); }
+  };
+  velo.addEventListener('click', () => { if (!obj.fija) obj.cerrar(); });
+  h.addEventListener('click', e => {
+    const el = e.target.closest('[data-a]'); if (!el) return;
+    if (el.dataset.a === 'cerrar') { obj.cerrar(); return; }
+    if (alAccion) alAccion(el.dataset.a, el, obj);
+  });
+  // Arrastrar hacia abajo para cerrar
+  let y0 = null, dy = 0;
+  const asa = h.querySelector('.asa'), cab = h.querySelector('.h-cab');
+  [asa, cab].forEach(z => {
+    z.addEventListener('touchstart', e => { if (obj.fija) return; y0 = e.touches[0].clientY; dy = 0; h.style.transition = 'none'; }, { passive: true });
+    z.addEventListener('touchmove', e => { if (y0 == null) return; dy = Math.max(0, e.touches[0].clientY - y0); h.style.transform = 'translateY(' + dy + 'px)'; }, { passive: true });
+    z.addEventListener('touchend', () => { if (y0 == null) return; h.style.transition = ''; h.style.transform = ''; if (dy > 90) obj.cerrar(); y0 = null; });
+  });
+  return obj;
+}
+
+function segmento(opciones, actual, accion) {
+  const k = Math.max(0, opciones.findIndex(o => o[0] === actual));
+  return '<div class="segmento" style="--n:' + opciones.length + '"><span class="pastilla" style="width:calc((100% - 6px) / ' + opciones.length + ');transform:translateX(' + (k * 100) + '%)"></span>' +
+    opciones.map(o => '<button data-a="' + accion + '" data-v="' + o[0] + '" aria-pressed="' + (o[0] === actual) + '">' + o[1] + '</button>').join('') + '</div>';
+}
+function moverSegmento(btn) {
+  const seg = btn.closest('.segmento'); const bs = [...seg.querySelectorAll('button')];
+  const k = bs.indexOf(btn);
+  bs.forEach(b => b.setAttribute('aria-pressed', b === btn));
+  seg.querySelector('.pastilla').style.transform = 'translateX(' + (k * 100) + '%)';
+}
+
+// Voz
+function hojaVoz() {
+  const pintar = () => {
+    const idi = idiomaLibro();
+    const disponibles = Object.keys(IDIOMAS).filter(k => voces.some(v => (v.idioma || '').toLowerCase().startsWith(k)));
+    if (!disponibles.includes(idi)) disponibles.unshift(idi);
+    let lista = candidatas(idi, A.genero);
+    const sinGenero = !lista.length;
+    if (sinGenero) lista = candidatas(idi, null);
+    const sel = vozPara(idi, A.genero);
+    let h = segmento([['f', 'Mujer'], ['m', 'Hombre']], A.genero, 'genero');
+    h += '<div class="etq">Idioma de la lectura</div><div class="chips-lin">' + disponibles.map(k => '<button data-a="idioma" data-v="' + k + '" aria-pressed="' + (k === idi) + '">' + (IDIOMAS[k] || k) + '</button>').join('') + '</div>';
+    if (sinGenero) h += '<p class="nota">No hay voces de ' + (A.genero === 'f' ? 'mujer' : 'hombre') + ' en este idioma en tu iPhone. Estas son las que hay:</p>';
+    if (!voces.length) h += '<p class="nota">No encontré voces en este dispositivo.</p>';
+    h += '<div class="lista">' + lista.map(v => '<div class="fila' + (v.id === sel ? ' sel' : '') + '" role="button" data-a="elegir" data-v="' + esc(v.id) + '">' +
+      '<button class="escuchar" data-a="oir" data-v="' + esc(v.id) + '" aria-label="Escuchar">' + ico('bocina') + '</button>' +
+      '<div class="txt"><b>' + esc(v.nombre) + '</b><span>' + esc(region(v.idioma)) + '</span></div>' +
+      '<span class="insignia q' + v.calidad + '">' + CALIDAD[v.calidad] + '</span><svg class="ico marca" viewBox="0 0 24 24">' + IC.check + '</svg></div>').join('') + '</div>';
+    h += '<p class="nota">¿Suena muy robótica? En el iPhone ve a <b>Ajustes › Accesibilidad › Contenido leído › Voces</b>, elige el idioma y descarga una voz <b>Mejorada</b> o <b>Premium</b>. Se bajan una sola vez y después funcionan sin internet. Al regresar aquí ya te aparecen.</p>';
+    return h;
+  };
+  const muestra = v => (v.idioma || '').startsWith('en') ? 'Hi, I\'m ' + v.nombre + '. This is how your book will sound.' : (v.idioma || '').startsWith('pt') ? 'Olá, eu sou ' + v.nombre + '. Assim vai soar o seu livro.' : 'Hola, soy ' + v.nombre + '. Así sonaría tu libro.';
+  const aplicar = () => { Voz.config(configVoz()); pintarChips(); };
+  hoja({
+    titulo: 'Voz', cuerpo: pintar(),
+    alAccion: async (a, el, h) => {
+      if (a === 'genero') { moverSegmento(el); A.genero = el.dataset.v; guardarAj(); aplicar(); setTimeout(() => h.poner(pintar()), 260); }
+      else if (a === 'idioma') { L.meta.idioma = el.dataset.v; DB.guardarLibro(L.meta).catch(() => {}); aplicar(); h.poner(pintar()); }
+      else if (a === 'oir') { const v = voces.find(x => x.id === el.dataset.v); if (v) Voz.probar({ voz: v.id, texto: muestra(v), vel: A.vel }); }
+      else if (a === 'elegir') {
+        const v = voces.find(x => x.id === el.dataset.v); if (!v) return;
+        const g = v.genero === 'f' || v.genero === 'm' ? v.genero : A.genero;
+        A.voces[idiomaLibro() + '-' + g] = v.id; A.genero = g; guardarAj(); aplicar();
+        h.el.querySelectorAll('.fila').forEach(f => f.classList.toggle('sel', f === el));
+        if (!est.sonando) Voz.probar({ voz: v.id, texto: muestra(v), vel: A.vel });
+      }
+    }
+  });
+  // Por si el usuario bajó voces nuevas en Ajustes del iPhone
+  Voz.voces().then(v => { if (v && v.length) voces = v; }).catch(() => {});
+}
+
+// Velocidad
+function hojaVelocidad() {
+  const ppm = v => Math.round(165 * v);
+  const fmt = fmtVel;
+  const pres = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5];
+  const cuerpo = () => '<div class="valor-grande" id="v-val">' + fmt(A.vel) + '×</div><div class="valor-sub" id="v-sub">unas ' + ppm(A.vel) + ' palabras por minuto</div>' +
+    '<div class="pasos"><button class="redondo" data-a="menos">−</button><input type="range" class="rango" id="v-rng" min="0.5" max="3" step="0.05" value="' + A.vel + '"><button class="redondo" data-a="mas">+</button></div>' +
+    '<div class="chips-lin" style="justify-content:center">' + pres.map(p => '<button data-a="pre" data-v="' + p + '" aria-pressed="' + (Math.abs(A.vel - p) < 0.01) + '">' + fmt(p) + '×</button>').join('') + '</div>';
+  const h = hoja({ titulo: 'Velocidad', cuerpo: cuerpo(), alAccion: (a, el) => {
+    if (a === 'pre') poner(+el.dataset.v, true);
+    if (a === 'menos') poner(Math.round((A.vel - 0.05) * 100) / 100, true);
+    if (a === 'mas') poner(Math.round((A.vel + 0.05) * 100) / 100, true);
+  } });
+  const rng = h.el.querySelector('#v-rng');
+  const pintarR = () => rng.style.setProperty('--p', ((rng.value - 0.5) / 2.5 * 100) + '%');
+  let tCfg;
+  function poner(v, aplicarYa) {
+    v = Math.min(3, Math.max(0.5, v)); A.vel = v; rng.value = v; pintarR();
+    h.el.querySelector('#v-val').textContent = fmt(v) + '×';
+    h.el.querySelector('#v-sub').textContent = 'unas ' + ppm(v) + ' palabras por minuto';
+    h.el.querySelectorAll('[data-a=pre]').forEach(b => b.setAttribute('aria-pressed', Math.abs(+b.dataset.v - v) < 0.01));
+    guardarAj(); pintarChips(); pintarProgreso();
+    clearTimeout(tCfg); tCfg = setTimeout(() => Voz.config({ vel: A.vel }), aplicarYa ? 150 : 500);
+  }
+  pintarR();
+  rng.addEventListener('input', () => poner(+rng.value, false));
+}
+
+// Temporizador para dormir
+function hojaDormir() {
+  const finCap = () => {
+    const sig = L.caps.find(c => c.i > est.i);
+    if (sig) return sig.i - 1;
+    if (L.caps.length) return L.ors.length - 1;
+    const pg = paginaDe(est.i);
+    if (pg) { const k = L.ors.findIndex((o, j) => j > est.i && L.par[o.p].pg > pg); return k > 0 ? k - 1 : L.ors.length - 1; }
+    return Math.min(L.ors.length - 1, parrafoVecino(1) - 1);
+  };
+  const nombreFin = L.caps.length ? 'Al terminar el capítulo' : L.meta.tipo === 'pdf' ? 'Al terminar la página' : 'Al terminar el párrafo';
+  const ops = [[0, 'Apagado'], [5, '5 minutos'], [10, '10 minutos'], [15, '15 minutos'], [30, '30 minutos'], [45, '45 minutos'], [60, '1 hora'], ['cap', nombreFin]];
+  const actual = () => est.pararEn != null ? 'cap' : est.fin > Date.now() ? 'min' : 0;
+  const cuerpo = () => (est.fin > Date.now() ? '<p class="nota" style="margin-top:0">Se pausa en <b>' + Math.ceil((est.fin - Date.now()) / 60000) + ' min</b>.</p>' : '') +
+    '<div class="lista">' + ops.map(o => {
+      const sel = (o[0] === 0 && actual() === 0) || (o[0] === 'cap' && actual() === 'cap');
+      return '<button class="fila' + (sel ? ' sel' : '') + '" data-a="t" data-v="' + o[0] + '"><div class="txt"><b>' + o[1] + '</b></div><svg class="ico marca" viewBox="0 0 24 24">' + IC.check + '</svg></button>';
+    }).join('') + '</div>';
+  hoja({ titulo: 'Dejar de leer', cuerpo: cuerpo(), alAccion: async (a, el, h) => {
+    const v = el.dataset.v;
+    await asegurarCargado();
+    if (v === 'cap') { const r = await Voz.temporizador({ min: 0, finIndice: finCap() }); est.fin = 0; est.pararEn = finCap(); toast(nombreFin.replace('Al', 'Se pausa al')); }
+    else { const min = +v; const r = await Voz.temporizador({ min }); est.fin = (r && r.fin) || (min ? Date.now() + min * 60000 : 0); est.pararEn = null; if (min) toast('Se pausa en ' + (min >= 60 ? '1 hora' : min + ' minutos')); }
+    pintarChips(); h.cerrar();
+  } });
+}
+
+// Índice
+function hojaIndice() {
+  const c = capituloDe(est.i);
+  let cuerpo = '';
+  if (L.caps.length) {
+    cuerpo = '<div class="lista">' + L.caps.map((x, k) => '<button class="fila n' + Math.min(x.n, 1) + (c === x ? ' sel' : '') + '" data-a="ir" data-v="' + x.i + '"><div class="txt"><b>' + esc(x.t) + '</b></div>' +
+      '<span class="num">' + Math.round(x.i / Math.max(1, L.ors.length - 1) * 100) + ' %</span><svg class="ico marca" viewBox="0 0 24 24">' + IC.check + '</svg></button>').join('') + '</div>';
+  } else if (L.meta.tipo === 'pdf') {
+    const pgAct = paginaDe(est.i), n = L.meta.paginas || L.par[L.par.length - 1].pg;
+    cuerpo = '<div class="busca"><input type="number" inputmode="numeric" id="ir-pg" min="1" max="' + n + '" placeholder="Ir a la página (1 a ' + n + ')"><button class="boton" data-a="ir-pg">Ir</button></div><div class="lista">';
+    const vistas = new Set();
+    L.par.forEach((p, k) => {
+      if (vistas.has(p.pg)) return; vistas.add(p.pg);
+      const i = L.primera[k]; if (i >= L.ors.length) return;
+      cuerpo += '<button class="fila' + (p.pg === pgAct ? ' sel' : '') + '" data-a="ir" data-v="' + i + '"><div class="txt"><b>Página ' + p.pg + '</b><span>' + esc(L.ors[i].t.slice(0, 70)) + '</span></div><svg class="ico marca" viewBox="0 0 24 24">' + IC.check + '</svg></button>';
+    });
+    cuerpo += '</div>';
+  } else {
+    cuerpo = '<p class="nota" style="margin-top:0">Este libro no trae capítulos. Puedes saltar a una parte:</p><div class="lista">';
+    for (let k = 0; k < 20; k++) {
+      const i = Math.round(k / 20 * (L.ors.length - 1));
+      cuerpo += '<button class="fila' + (est.i >= i && est.i < Math.round((k + 1) / 20 * (L.ors.length - 1)) ? ' sel' : '') + '" data-a="ir" data-v="' + i + '"><div class="txt"><b>' + (k * 5) + ' %</b><span>' + esc(L.ors[i].t.slice(0, 70)) + '</span></div><svg class="ico marca" viewBox="0 0 24 24">' + IC.check + '</svg></button>';
+    }
+    cuerpo += '</div>';
+  }
+  const h = hoja({ titulo: 'Índice', cuerpo, alAccion: (a, el, hh) => {
+    if (a === 'ir') { irA(+el.dataset.v); hh.cerrar(); }
+    if (a === 'ir-pg') {
+      const n = +hh.el.querySelector('#ir-pg').value;
+      const k = L.par.findIndex(p => p.pg >= n);
+      if (k >= 0) { irA(Math.min(L.primera[k], L.ors.length - 1)); hh.cerrar(); } else toast('Esa página no tiene texto');
+    }
+  } });
+  setTimeout(() => { const s = h.el.querySelector('.fila.sel'); if (s) s.scrollIntoView({ block: 'center' }); }, 60);
+}
+
+// Letra y colores
+function hojaTexto() {
+  const cuerpo = '<div class="temas">' + [['oscuro', 'Oscuro'], ['sepia', 'Sepia'], ['claro', 'Claro'], ['negro', 'Negro']].map(t => '<button class="t-' + t[0] + '" data-a="tema" data-v="' + t[0] + '" aria-pressed="' + (A.tema === t[0]) + '" aria-label="' + t[1] + '">Aa</button>').join('') + '</div>' +
+    '<div class="etq">Tamaño de letra</div><div class="pasos"><button class="redondo" data-a="letra" data-v="-1" style="font-size:14px">A</button><input type="range" class="rango" id="t-rng" min="14" max="34" step="1" value="' + A.letra + '"><button class="redondo" data-a="letra" data-v="1" style="font-size:21px">A</button></div>' +
+    '<div class="etq">Letra</div>' + segmento([['serif', '<span style="font-family:var(--serif)">Con remates</span>'], ['sans', 'Sin remates']], A.fuente, 'fuente') +
+    '<div class="etq">Espacio entre líneas</div>' + segmento([['1.45', 'Junto'], ['1.62', 'Normal'], ['1.85', 'Amplio']], String(A.inter), 'inter');
+  const h = hoja({ titulo: 'Letra y colores', cuerpo, alAccion: (a, el) => {
+    if (a === 'tema') { A.tema = el.dataset.v; h.el.querySelectorAll('[data-a=tema]').forEach(b => b.setAttribute('aria-pressed', b === el)); }
+    if (a === 'letra') { A.letra = Math.min(34, Math.max(14, A.letra + +el.dataset.v)); rng.value = A.letra; pintarR(); }
+    if (a === 'fuente') { moverSegmento(el); A.fuente = el.dataset.v; }
+    if (a === 'inter') { moverSegmento(el); A.inter = +el.dataset.v; }
+    guardarAj(); aplicarTexto(); const sp = spanDe(est.i); if (sp && seguir) llevar(sp, true);
+  } });
+  const rng = h.el.querySelector('#t-rng');
+  const pintarR = () => rng.style.setProperty('--p', ((rng.value - 14) / 20 * 100) + '%');
+  pintarR();
+  rng.addEventListener('input', () => { A.letra = +rng.value; pintarR(); guardarAj(); aplicarTexto(); });
+}
+
+// Opciones de un libro
+function menuLibro(id) {
+  const b = libros.find(x => x.id === id); if (!b) return;
+  let confirmar = false;
+  const cuerpo = '<div style="display:flex;gap:14px;align-items:center;margin-bottom:14px"><div style="width:56px">' + portadaHtml(b) + '</div><div><b style="font-size:17px">' + esc(b.titulo) + '</b>' +
+    '<div class="nota" style="margin:4px 0 0">' + (b.tipo || '').toUpperCase() + (b.paginas ? ' · ' + b.paginas + ' páginas' : '') + ' · ' + tiempo((b.total || 0) / LPS) + ' de audio</div></div></div>' +
+    '<div class="lista"><button class="fila" data-a="inicio">' + ico('inicio') + '<div class="txt"><b>Empezar desde el inicio</b></div></button>' +
+    '<button class="fila peligro" data-a="borrar">' + ico('basura') + '<div class="txt"><b id="b-txt">Quitar de la biblioteca</b></div></button></div>';
+  hoja({ titulo: 'Libro', cuerpo, alAccion: async (a, el, h) => {
+    if (a === 'inicio') {
+      b.pos = { i: 0, t: Date.now(), c: 0 }; b.pct = 0; await DB.guardarLibro(b);
+      if (L && L.meta.id === id) { est.i = 0; if (est.cargado === id) await Voz.saltar(0); }
+      h.cerrar(); pintarBiblio(); toast('Listo: empieza desde el inicio');
+    }
+    if (a === 'borrar') {
+      if (!confirmar) { confirmar = true; el.querySelector('#b-txt').textContent = 'Toca otra vez para quitarlo'; return; }
+      if (L && L.meta.id === id) { if (est.cargado === id) await Voz.detener(); L = null; est.cargado = ''; est.sonando = false; }
+      await DB.borrar(id); libros = libros.filter(x => x.id !== id);
+      h.cerrar(); pintarBiblio(); toast('Libro quitado');
+    }
+  } });
+}
+
+// Ajustes generales
+async function hojaAjustes() {
+  const uso = await DB.espacio();
+  const mb = uso ? (uso / 1048576).toFixed(1) + ' MB' : '';
+  const nv = g => voces.filter(v => (v.idioma || '').startsWith('es') && v.genero === g).length;
+  const cuerpo = '<div class="etq">Voz que prefieres</div>' + segmento([['f', 'Mujer'], ['m', 'Hombre']], A.genero, 'genero') +
+    '<p class="nota">En español tienes ' + nv('f') + ' voces de mujer y ' + nv('m') + ' de hombre. Puedes cambiar la voz de cada libro desde el reproductor.</p>' +
+    '<p class="nota"><b>Funciona sin internet.</b> Los libros se guardan en tu iPhone' + (mb ? ' (ocupan ' + mb + ')' : '') + ' y la voz es la del propio iPhone.</p>' +
+    '<p class="nota">Para voces más naturales: <b>Ajustes › Accesibilidad › Contenido leído › Voces</b> y descarga las que digan «Mejorada» o «Premium».</p>' +
+    '<p class="nota" style="text-align:center;margin-top:22px">Mi Lector ' + VERSION + '</p>';
+  hoja({ titulo: 'Ajustes', cuerpo, alAccion: (a, el) => {
+    if (a === 'genero') { moverSegmento(el); A.genero = el.dataset.v; guardarAj(); if (L && est.cargado === L.meta.id) Voz.config(configVoz()); }
+  } });
+}
+
+iniciar();

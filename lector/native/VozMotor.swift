@@ -1,0 +1,394 @@
+// Motor de lectura en voz alta. Vive del lado del iPhone para que el libro se siga leyendo
+// con la pantalla bloqueada: guarda todas las oraciones del libro y las va diciendo una por una
+// con las voces del iPhone (funcionan sin internet).
+import Foundation
+import AVFoundation
+import MediaPlayer
+import UIKit
+
+final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
+    static let shared = VozMotor()
+    static let letrasPorSegundo: Double = 14.5   // para estimar tiempos a velocidad 1×
+
+    var aviso: ((String, [String: Any]) -> Void)?
+
+    private let sint = AVSpeechSynthesizer()
+    private let muestra = AVSpeechSynthesizer()
+    private(set) var libro = ""
+    private var oraciones: [String] = []
+    private var acumulado: [Int] = []
+    private var total = 0
+    private var capitulos: [(titulo: String, inicio: Int)] = []
+    private var titulo = ""
+    private var autor = ""
+    private var portada: MPMediaItemArtwork?
+    private(set) var i = 0
+    private(set) var sonando = false
+    private var actual: AVSpeechUtterance?
+    private var voz: AVSpeechSynthesisVoice?
+    private var vel: Float = 1
+    private var tono: Float = 1
+    private var reloj: Timer?
+    private(set) var finTemporizador: Date?
+    private(set) var pararEn: Int?
+    private var comandosListos = false
+    private var ultimoGuardado = Date.distantPast
+
+    override init() {
+        super.init()
+        sint.delegate = self
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(interrupcion(_:)), name: AVAudioSession.interruptionNotification, object: nil)
+        nc.addObserver(self, selector: #selector(cambioRuta(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
+    }
+
+    // MARK: - Voces
+
+    static func voces() -> [[String: Any]] {
+        var lista: [[String: Any]] = []
+        for v in AVSpeechSynthesisVoice.speechVoices() {
+            if #available(iOS 17.0, *) {
+                if v.voiceTraits.contains(.isNoveltyVoice) || v.voiceTraits.contains(.isPersonalVoice) { continue }
+            }
+            var genero = "?"
+            switch v.gender {
+            case .female: genero = "f"
+            case .male: genero = "m"
+            default: genero = "?"
+            }
+            var calidad = 1
+            if v.quality == .enhanced { calidad = 2 }
+            if #available(iOS 16.0, *) { if v.quality == .premium { calidad = 3 } }
+            let clasica = v.identifier.lowercased().contains("eloquence")
+            lista.append(["id": v.identifier, "nombre": v.name, "idioma": v.language, "genero": genero,
+                          "calidad": clasica ? 0 : calidad])
+        }
+        return lista
+    }
+
+    // MARK: - Libro
+
+    func cargar(libro: String, oraciones: [String], titulo: String, autor: String, portada: String, capitulos: [(String, Int)]) {
+        detenerHabla()
+        sonando = false
+        self.libro = libro
+        self.oraciones = oraciones
+        self.titulo = titulo
+        self.autor = autor
+        self.capitulos = capitulos.map { (titulo: $0.0, inicio: $0.1) }
+        var a = 0
+        acumulado = oraciones.map { o in let x = a; a += o.count; return x }
+        total = max(a, 1)
+        self.portada = nil
+        if let img = VozMotor.imagen(portada) {
+            self.portada = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+        }
+        let guardada = VozMotor.posicionGuardada(libro)
+        i = min(max(guardada?.i ?? 0, 0), max(oraciones.count - 1, 0))
+        pararEn = nil
+        actualizarPantallaBloqueo()
+    }
+
+    func config(voz id: String?, vel: Float?, tono: Float?) {
+        if let id = id { voz = id.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: id) }
+        if let v = vel { self.vel = max(0.4, min(v, 3.5)) }
+        if let t = tono { self.tono = max(0.5, min(t, 2.0)) }
+        if sonando { hablarActual() } else { actual = nil; detenerHabla() }
+        actualizarPantallaBloqueo()
+    }
+
+    // MARK: - Reproducción
+
+    func reproducir(desde: Int?) {
+        guard !oraciones.isEmpty else { return }
+        if let d = desde { i = limitar(d) }
+        activarAudio()
+        configurarComandos()
+        sonando = true
+        hablarActual()
+        avisarEstado()
+    }
+
+    func pausar() {
+        guard sonando else { return }
+        sonando = false
+        if sint.isSpeaking { sint.pauseSpeaking(at: .word) }
+        guardar(forzar: true)
+        avisarEstado()
+        actualizarPantallaBloqueo()
+    }
+
+    func continuar() {
+        guard !oraciones.isEmpty else { return }
+        if sint.isPaused, actual != nil {
+            activarAudio()
+            configurarComandos()
+            sonando = true
+            sint.continueSpeaking()
+            avisarEstado()
+            actualizarPantallaBloqueo()
+        } else {
+            reproducir(desde: nil)
+        }
+    }
+
+    func detener() {
+        sonando = false
+        detenerHabla()
+        actual = nil
+        guardar(forzar: true)
+        avisarEstado()
+    }
+
+    func saltar(a destino: Int) {
+        guard !oraciones.isEmpty else { return }
+        i = limitar(destino)
+        guardar(forzar: true)
+        if sonando { hablarActual() } else {
+            actual = nil
+            detenerHabla()
+            aviso?("oracion", ["i": i])
+            actualizarPantallaBloqueo()
+        }
+    }
+
+    func temporizador(minutos: Double, finIndice: Int?) {
+        reloj?.invalidate()
+        reloj = nil
+        finTemporizador = nil
+        pararEn = finIndice
+        if minutos > 0 {
+            finTemporizador = Date().addingTimeInterval(minutos * 60)
+            reloj = Timer.scheduledTimer(withTimeInterval: minutos * 60, repeats: false) { [weak self] _ in
+                guard let s = self else { return }
+                s.finTemporizador = nil
+                s.pausar()
+                s.aviso?("temporizador", ["fin": 0])
+            }
+        }
+    }
+
+    func probar(voz id: String, texto: String, vel v: Float) {
+        activarAudio()
+        if muestra.isSpeaking { muestra.stopSpeaking(at: .immediate) }
+        let u = AVSpeechUtterance(string: texto)
+        u.voice = AVSpeechSynthesisVoice(identifier: id)
+        u.rate = VozMotor.tasa(v)
+        muestra.speak(u)
+    }
+
+    // MARK: - Interno
+
+    private func limitar(_ x: Int) -> Int { min(max(x, 0), max(oraciones.count - 1, 0)) }
+
+    static func tasa(_ vel: Float) -> Float {
+        let base = AVSpeechUtteranceDefaultSpeechRate   // 0.5
+        let r = vel <= 1 ? base * vel : base + (vel - 1) * 0.3
+        return min(max(r, AVSpeechUtteranceMinimumSpeechRate), AVSpeechUtteranceMaximumSpeechRate)
+    }
+
+    private func detenerHabla() {
+        if sint.isSpeaking || sint.isPaused { sint.stopSpeaking(at: .immediate) }
+    }
+
+    private func hablarActual() {
+        guard i < oraciones.count else { terminar(); return }
+        let u = AVSpeechUtterance(string: oraciones[i])
+        if let v = voz { u.voice = v }
+        u.rate = VozMotor.tasa(vel)
+        u.pitchMultiplier = tono
+        u.postUtteranceDelay = 0.02
+        actual = u
+        detenerHabla()
+        DispatchQueue.main.async { [weak self] in
+            guard let s = self, s.actual === u, s.sonando else { return }
+            s.sint.speak(u)
+        }
+        aviso?("oracion", ["i": i])
+        actualizarPantallaBloqueo()
+    }
+
+    private func termino(_ u: AVSpeechUtterance) {
+        guard u === actual, sonando else { return }
+        if let p = pararEn, i >= p {
+            pararEn = nil
+            i = limitar(i + 1)
+            actual = nil
+            pausar()
+            aviso?("oracion", ["i": i])
+            aviso?("temporizador", ["fin": 0])
+            return
+        }
+        i += 1
+        guardar(forzar: false)
+        if i >= oraciones.count { terminar(); return }
+        hablarActual()
+    }
+
+    private func terminar() {
+        i = max(oraciones.count - 1, 0)
+        sonando = false
+        actual = nil
+        guardar(forzar: true)
+        aviso?("estado", ["sonando": false, "i": i, "terminado": true])
+        actualizarPantallaBloqueo()
+    }
+
+    private func avisarEstado() {
+        aviso?("estado", ["sonando": sonando, "i": i])
+    }
+
+    private func activarAudio() {
+        let s = AVAudioSession.sharedInstance()
+        try? s.setCategory(.playback, mode: .spokenAudio, options: [])
+        try? s.setActive(true)
+    }
+
+    // Posición guardada en el iPhone (por si la app se cierra mientras lee con la pantalla bloqueada)
+    private func guardar(forzar: Bool) {
+        guard !libro.isEmpty else { return }
+        if !forzar && Date().timeIntervalSince(ultimoGuardado) < 3 { return }
+        ultimoGuardado = Date()
+        UserDefaults.standard.set(["i": i, "t": Date().timeIntervalSince1970 * 1000], forKey: "pos." + libro)
+    }
+
+    static func posicionGuardada(_ libro: String) -> (i: Int, t: Double)? {
+        guard let d = UserDefaults.standard.dictionary(forKey: "pos." + libro),
+              let i = d["i"] as? Int, let t = d["t"] as? Double else { return nil }
+        return (i, t)
+    }
+
+    static func imagen(_ dataURL: String) -> UIImage? {
+        guard !dataURL.isEmpty, let coma = dataURL.firstIndex(of: ",") else { return nil }
+        let b64 = String(dataURL[dataURL.index(after: coma)...])
+        guard let datos = Data(base64Encoded: b64) else { return nil }
+        return UIImage(data: datos)
+    }
+
+    // MARK: - Pantalla de bloqueo y audífonos
+
+    private func segundos(_ k: Int) -> Double {
+        guard !acumulado.isEmpty else { return 0 }
+        return Double(acumulado[min(max(k, 0), acumulado.count - 1)]) / (VozMotor.letrasPorSegundo * Double(vel))
+    }
+
+    private func indice(enSegundos s: Double) -> Int {
+        let letras = Int(max(s, 0) * VozMotor.letrasPorSegundo * Double(vel))
+        var lo = 0, hi = max(acumulado.count - 1, 0)
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2
+            if acumulado[mid] <= letras { lo = mid } else { hi = mid - 1 }
+        }
+        return lo
+    }
+
+    private func capituloActual() -> Int? {
+        var r: Int? = nil
+        for (k, c) in capitulos.enumerated() where c.inicio <= i { r = k }
+        return r
+    }
+
+    private func actualizarPantallaBloqueo() {
+        guard !oraciones.isEmpty else { return }
+        var info: [String: Any] = [:]
+        if let k = capituloActual() {
+            info[MPMediaItemPropertyTitle] = capitulos[k].titulo
+            info[MPMediaItemPropertyArtist] = titulo
+        } else {
+            info[MPMediaItemPropertyTitle] = titulo
+            info[MPMediaItemPropertyArtist] = autor.isEmpty ? "Mi Lector" : autor
+        }
+        info[MPMediaItemPropertyAlbumTitle] = titulo
+        info[MPMediaItemPropertyPlaybackDuration] = Double(total) / (VozMotor.letrasPorSegundo * Double(vel))
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = segundos(i)
+        info[MPNowPlayingInfoPropertyPlaybackRate] = sonando ? 1.0 : 0.0
+        info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
+        info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
+        if let p = portada { info[MPMediaItemPropertyArtwork] = p }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func configurarComandos() {
+        guard !comandosListos else { return }
+        comandosListos = true
+        let c = MPRemoteCommandCenter.shared()
+        c.playCommand.addTarget { [weak self] _ in self?.continuar(); return .success }
+        c.pauseCommand.addTarget { [weak self] _ in self?.pausar(); return .success }
+        c.togglePlayPauseCommand.addTarget { [weak self] _ in
+            guard let s = self else { return .commandFailed }
+            if s.sonando { s.pausar() } else { s.continuar() }
+            return .success
+        }
+        c.skipForwardCommand.preferredIntervals = [15]
+        c.skipForwardCommand.addTarget { [weak self] e in
+            guard let s = self else { return .commandFailed }
+            let seg = (e as? MPSkipIntervalCommandEvent)?.interval ?? 15
+            s.saltar(a: max(s.indice(enSegundos: s.segundos(s.i) + seg), s.i + 1))
+            return .success
+        }
+        c.skipBackwardCommand.preferredIntervals = [15]
+        c.skipBackwardCommand.addTarget { [weak self] e in
+            guard let s = self else { return .commandFailed }
+            let seg = (e as? MPSkipIntervalCommandEvent)?.interval ?? 15
+            s.saltar(a: min(s.indice(enSegundos: s.segundos(s.i) - seg), max(s.i - 1, 0)))
+            return .success
+        }
+        c.changePlaybackPositionCommand.addTarget { [weak self] e in
+            guard let s = self, let ev = e as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            s.saltar(a: s.indice(enSegundos: ev.positionTime))
+            return .success
+        }
+        c.nextTrackCommand.addTarget { [weak self] _ in
+            guard let s = self else { return .commandFailed }
+            if let sig = s.capitulos.first(where: { $0.inicio > s.i }) { s.saltar(a: sig.inicio) }
+            return .success
+        }
+        c.previousTrackCommand.addTarget { [weak self] _ in
+            guard let s = self else { return .commandFailed }
+            let k = s.capituloActual()
+            if let k = k {
+                // Si ya va avanzado en el capítulo, regresa a su inicio; si no, al anterior.
+                let inicio = s.capitulos[k].inicio
+                if s.i - inicio > 3 || k == 0 { s.saltar(a: inicio) } else { s.saltar(a: s.capitulos[k - 1].inicio) }
+            } else { s.saltar(a: 0) }
+            return .success
+        }
+    }
+
+    @objc private func interrupcion(_ n: Notification) {
+        guard let info = n.userInfo, let valor = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let tipo = AVAudioSession.InterruptionType(rawValue: valor) else { return }
+        DispatchQueue.main.async {
+            if tipo == .began {
+                if self.sonando { self.pausar(); self.seguirTrasInterrupcion = true }
+            } else {
+                let op = (info[AVAudioSessionInterruptionOptionKey] as? UInt).map { AVAudioSession.InterruptionOptions(rawValue: $0) } ?? []
+                if self.seguirTrasInterrupcion && op.contains(.shouldResume) { self.continuar() }
+                self.seguirTrasInterrupcion = false
+            }
+        }
+    }
+    private var seguirTrasInterrupcion = false
+
+    @objc private func cambioRuta(_ n: Notification) {
+        guard let info = n.userInfo, let valor = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              let razon = AVAudioSession.RouteChangeReason(rawValue: valor) else { return }
+        // Al quitarse los audífonos se pausa, como cualquier app de audio.
+        if razon == .oldDeviceUnavailable { DispatchQueue.main.async { self.pausar() } }
+    }
+
+    // MARK: - AVSpeechSynthesizerDelegate
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        guard synthesizer === sint else { return }
+        DispatchQueue.main.async { [weak self] in self?.termino(utterance) }
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, willSpeakRangeOfSpeechString characterRange: NSRange, utterance: AVSpeechUtterance) {
+        guard synthesizer === sint else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let s = self, utterance === s.actual else { return }
+            s.aviso?("palabra", ["i": s.i, "ini": characterRange.location, "len": characterRange.length])
+        }
+    }
+}
