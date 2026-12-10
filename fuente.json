@@ -42,6 +42,14 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "1.7.4",
+          "date": "2026-12-09",
+          "localizedDescription": "Lo que estás leyendo en el Kindle aparece en Inicio («Leyendo en el Kindle») y en Biblioteca (también «Recientes del Kindle»), aunque no esté en ninguna colección. Requiere el plugin de KOReader nuevo.",
+          "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/lector/MiLector.ipa",
+          "size": 13630177,
+          "minOSVersion": "14.0"
+        },
+        {
           "version": "1.7.3",
           "date": "2026-12-09",
           "localizedDescription": "Arreglo: las colecciones vacías del Kindle (Favoritos, To Be Read) trababan la app en el logo y la sincronización.",
