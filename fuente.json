@@ -42,6 +42,14 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "1.7.5",
+          "date": "2026-12-09",
+          "localizedDescription": "Los libros que bajas del Kindle empiezan donde vas allá, y al abrir un libro te ofrece ir a tu avance del Kindle aunque KOReader no lo haya sincronizado.",
+          "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/lector/MiLector.ipa",
+          "size": 13630733,
+          "minOSVersion": "14.0"
+        },
+        {
           "version": "1.7.4",
           "date": "2026-12-09",
           "localizedDescription": "Lo que estás leyendo en el Kindle aparece en Inicio («Leyendo en el Kindle») y en Biblioteca (también «Recientes del Kindle»), aunque no esté en ninguna colección. Requiere el plugin de KOReader nuevo.",
