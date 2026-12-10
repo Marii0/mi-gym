@@ -5,7 +5,7 @@ import { dividir, detectar, cargarDiccionarios, IDIOMAS_DETECTABLES, cargarPronu
 import { Voz } from './voz.js';
 import { Sync, SERVIDOR_KOREADER } from './kosync.js';
 
-const VERSION = '1.7.1';
+const VERSION = '1.7.2';
 const LPS = 14.5;          // letras por segundo a velocidad 1× (para estimar tiempos)
 const BL = 40;             // párrafos por bloque al pintar el texto
 
@@ -252,22 +252,28 @@ async function recargarMotor() {
 }
 
 // ---------- Inicio ----------
+// Nada de lo que pasa al abrir la app puede dejarla atorada en el logo: cada paso tiene tiempo límite.
+const aTiempo = (p, ms, otro) => Promise.race([p, new Promise(r => setTimeout(() => r(otro), ms))]);
+function quitarArranque() { const a = $('.arranque'); if (a && !a.classList.contains('fuera')) { a.classList.add('fuera'); setTimeout(() => a.remove(), 700); } }
 async function iniciar() {
-  try { libros = await DB.libros(); } catch (e) { libros = []; }
-  try { voces = await Voz.voces(); } catch (e) { voces = []; }
-  try { ia = Object.assign(ia, await Voz.iaEstado()); } catch (e) { /* sin IA */ }
-  pintarBiblio();
+  setTimeout(quitarArranque, 9000);
+  try { libros = await aTiempo(DB.libros(), 15000, null); } catch (e) { libros = null; }
+  if (!libros) { libros = []; setTimeout(async () => { try { libros = await DB.libros(); pintarBiblio(); } catch (e) { toast('No pude abrir tu biblioteca. Cierra la app y ábrela de nuevo.'); } }, 0); }
+  try { voces = (await aTiempo(Voz.voces(), 4000, [])) || []; } catch (e) { voces = []; }
+  try { ia = Object.assign(ia, await aTiempo(Voz.iaEstado(), 3000, {})); } catch (e) { /* sin IA */ }
+  try { pintarBiblio(); } catch (e) { console.error(e); }
   try {
-    const e = await Voz.estado();
+    const e = await aTiempo(Voz.estado(), 3000, null);
     if (e && e.libro && libros.some(b => b.id === e.libro)) {
-      await cargarLibro(e.libro);
-      est.cargado = e.libro; est.i = e.i; est.sonando = !!e.sonando; est.fin = e.fin || 0;
+      await aTiempo(cargarLibro(e.libro), 8000, null);
+      if (L && L.meta.id === e.libro) est.cargado = e.libro;
+      est.i = e.i; est.sonando = !!e.sonando; est.fin = e.fin || 0;
       pintarBiblio();
     }
   } catch (e) { /* sin estado */ }
   setTimeout(() => sincronizarBiblioteca(false), 1500);
   if (ia.disponible && !ia.instalado && !A.avisoIA) setTimeout(hojaPresentarIA, 1200);
-  setTimeout(() => { const a = $('.arranque'); if (a) { a.classList.add('fuera'); setTimeout(() => a.remove(), 700); } }, 350);
+  setTimeout(quitarArranque, 350);
 }
 
 // ---------- Biblioteca ----------
@@ -636,7 +642,7 @@ async function cargarLibro(id) {
   if (A.mezcla) await Promise.all([cargarDiccionarios(), cargarPronunciacion()]);
   calcularPartes();
   let pos = meta.pos || { i: 0, t: 0 };
-  try { const pn = await Voz.posicion(id); if (pn && pn.t > (pos.t || 0)) pos = pn; } catch (e) { /* sin posición nativa */ }
+  try { const pn = await aTiempo(Voz.posicion(id), 3000, null); if (pn && pn.t > (pos.t || 0)) pos = pn; } catch (e) { /* sin posición nativa */ }
   est.i = Math.min(Math.max(pos.i || 0, 0), ultimo);
   return L;
 }

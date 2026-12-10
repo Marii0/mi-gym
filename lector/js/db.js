@@ -2,10 +2,23 @@
 // "textos" lleva el contenido completo, que solo se carga al abrir el libro.
 let conexion = null;
 
-function abrir() {
-  if (conexion) return conexion;
-  conexion = new Promise((res, rej) => {
+// En el iPhone (WKWebView) IndexedDB a veces no responde al abrir la app, sobre todo justo después de
+// actualizarla: indexedDB.open() se queda colgado para siempre. El arreglo conocido es "despertarlo"
+// llamando indexedDB.databases() hasta que conteste, y además reintentar si open() tarda demasiado.
+function despertar() {
+  if (!indexedDB.databases) return Promise.resolve();
+  return new Promise(res => {
+    let listo = false, vueltas = 0;
+    const fin = () => { if (!listo) { listo = true; clearInterval(t); res(); } };
+    const intento = () => { vueltas++; indexedDB.databases().then(fin, fin); if (vueltas > 40) fin(); };
+    const t = setInterval(intento, 100);
+    intento();
+  });
+}
+function abrirUnaVez(ms) {
+  return new Promise((res, rej) => {
     const r = indexedDB.open('milector', 2);
+    const reloj = setTimeout(() => rej(new Error('idb-lento')), ms);
     r.onupgradeneeded = () => {
       const db = r.result;
       if (!db.objectStoreNames.contains('libros')) db.createObjectStore('libros', { keyPath: 'id' });
@@ -13,9 +26,28 @@ function abrir() {
       // El archivo original (PDF/EPUB/TXT), para subirlo a tu servidor y pasarlo al Kindle
       if (!db.objectStoreNames.contains('archivos')) db.createObjectStore('archivos', { keyPath: 'id' });
     };
-    r.onsuccess = () => res(r.result);
-    r.onerror = () => rej(r.error);
+    r.onsuccess = () => {
+      clearTimeout(reloj);
+      const db = r.result;
+      // Si iOS cierra la conexión por debajo, la próxima vez se abre de nuevo.
+      db.onclose = () => { conexion = null; };
+      db.onversionchange = () => { try { db.close(); } catch (e) { /* ya cerrada */ } conexion = null; };
+      res(db);
+    };
+    r.onerror = () => { clearTimeout(reloj); rej(r.error); };
+    r.onblocked = () => { /* otra pestaña la tiene abierta; el reloj decide */ };
   });
+}
+function abrir() {
+  if (conexion) return conexion;
+  conexion = (async () => {
+    await despertar();
+    for (let k = 0; k < 4; k++) {
+      try { return await abrirUnaVez(k === 0 ? 3000 : 5000); }
+      catch (e) { if (k === 3) throw e; await despertar(); }
+    }
+  })();
+  conexion.catch(() => { conexion = null; });
   try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) { /* opcional */ }
   return conexion;
 }
