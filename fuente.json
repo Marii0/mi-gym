@@ -42,6 +42,14 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "1.7.2",
+          "date": "2026-12-09",
+          "localizedDescription": "Arreglo: la app se podía quedar atorada en el logo al abrirla después de actualizar.",
+          "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/lector/MiLector.ipa",
+          "size": 13629572,
+          "minOSVersion": "14.0"
+        },
+        {
           "version": "1.7.1",
           "date": "2026-12-09",
           "localizedDescription": "Texto tachado: se ve tachado y la voz avisa «tachado:», lo salta o lo lee normal (en Voz). Las preguntas suenan más como pregunta, también cuando llevan palabras en otro idioma.",
