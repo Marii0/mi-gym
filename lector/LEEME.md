@@ -34,6 +34,16 @@ curl -fsSL https://raw.githubusercontent.com/Marii0/mi-gym/main/lector/servidor/
 
 Al final imprime la dirección (`https://IP-con-guiones.sslip.io` o con `:7443` si la VPN ya usa el 443). Esa dirección va en Mi Lector (Ajustes › Kindle · KOReader › Servidor) y en KOReader (Sincronización de progreso › Servidor de sincronización personalizado). Si la IP de la máquina cambia, hay que volver a correr el comando y poner la dirección nueva.
 
+### Pasar los libros (iPhone ⇄ Kindle)
+
+El servidor propio también guarda los archivos de los libros, en `/libros/` (WebDAV), uno por usuario.
+
+- **iPhone → Kindle:** al agregar un libro en Mi Lector se sube solo. En KOReader: pantalla de archivos › herramientas (llave) › Almacenamiento en la nube › **+** › WebDAV, dirección `https://…sslip.io:7443/libros`, mismo usuario y contraseña. En «Sync settings» se elige la carpeta del Kindle y «Sync now» baja los nuevos.
+- **Kindle → iPhone:** en ese mismo almacenamiento en la nube, «Upload file». Mi Lector baja los libros nuevos solo al abrirse (o con Ajustes › Sincronizar libros ahora).
+- Al quitar un libro de Mi Lector se puede elegir si se quita también del servidor.
+
+Como es el mismo archivo en los dos lados, la sincronización del avance lo reconoce sola.
+
 Cómo se reconoce el libro: igual que KOReader, con el MD5 de pedazos del archivo (`js/md5.js`). La posición va como número de página en los PDF y como *xpointer* en los EPUB (`/body/DocFragment[3]/body/div/p[5]`); si no se puede ubicar exacto, se usa el porcentaje. Los TXT no se sincronizan. Los libros agregados antes de la versión 1.3 hay que volverlos a agregar.
 
 ## Voces más naturales

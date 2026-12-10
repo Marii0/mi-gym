@@ -79,7 +79,8 @@ WantedBy=multi-user.target
 UNIT
 
 systemctl daemon-reload
-systemctl enable --now milector-sync.service >/dev/null
+systemctl enable milector-sync.service >/dev/null
+systemctl restart milector-sync.service
 systemctl enable caddy-milector.service >/dev/null
 systemctl restart caddy-milector.service
 

@@ -13,6 +13,9 @@ export async function importar(archivo, avance = () => {}) {
   const nombre = archivo.name || 'Libro';
   const ext = (/\.([a-z0-9]+)$/i.exec(nombre) || [])[1]?.toLowerCase() || '';
   const buf = await archivo.arrayBuffer();
+  // Huellas para reconocer el mismo archivo en KOReader (por contenido o por nombre). Van antes de leerlo,
+  // porque pdf.js se queda con los bytes.
+  const huella = md5Parcial(new Uint8Array(buf)), huellaNombre = md5(nombre);
   const cab = new Uint8Array(buf.slice(0, 5));
   let r;
   if (ext === 'pdf' || (cab[0] === 0x25 && cab[1] === 0x50 && cab[2] === 0x44 && cab[3] === 0x46)) r = await leerPdf(buf, nombre, avance);
@@ -24,9 +27,8 @@ export async function importar(archivo, avance = () => {}) {
   r.idioma = (r.idioma || '').slice(0, 2).toLowerCase() || idioma(r.parrafos.slice(0, 200).map(p => p.t).join(' '));
   if (!['es', 'en', 'pt', 'fr', 'it', 'de'].includes(r.idioma)) r.idioma = idioma(r.parrafos.slice(0, 200).map(p => p.t).join(' '));
   if (!r.capitulos.length) r.capitulos = capitulosPorTitulos(r.parrafos);
-  // Huellas para reconocer el mismo archivo en KOReader (por contenido o por nombre)
-  r.md5 = md5Parcial(new Uint8Array(buf));
-  r.md5Nombre = md5(nombre);
+  r.md5 = huella;
+  r.md5Nombre = huellaNombre;
   r.archivo = nombre;
   return r;
 }
@@ -39,7 +41,7 @@ function capitulosPorTitulos(parrafos) {
 
 // ---------------- PDF ----------------
 async function leerPdf(buf, nombre, avance) {
-  const doc = await pdfjs.getDocument({ data: new Uint8Array(buf), isEvalSupported: false, useSystemFonts: true, disableFontFace: false }).promise;
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(buf.slice(0)), isEvalSupported: false, useSystemFonts: true, disableFontFace: false }).promise;
   const n = doc.numPages;
   const paginas = [];
   let letras = 0;

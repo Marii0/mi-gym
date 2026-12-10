@@ -42,6 +42,14 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "1.4.0",
+          "date": "2026-12-09",
+          "localizedDescription": "Pasa los libros entre el iPhone y el Kindle a través de tu servidor: lo que agregas aquí se sube solo, y lo que subes desde KOReader (Almacenamiento en la nube › WebDAV) se baja solo aquí.",
+          "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/lector/MiLector.ipa",
+          "size": 3572698,
+          "minOSVersion": "14.0"
+        },
+        {
           "version": "1.3.0",
           "date": "2026-12-09",
           "localizedDescription": "Sincronización con KOReader: el avance de cada libro pasa entre el Kindle y el iPhone usando la cuenta de «Sincronización de progreso» de KOReader (Ajustes › Kindle · KOReader).",

@@ -5,7 +5,7 @@ import { dividir, detectar, cargarDiccionarios, IDIOMAS_DETECTABLES, cargarPronu
 import { Voz } from './voz.js';
 import { Sync, SERVIDOR_KOREADER } from './kosync.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const LPS = 14.5;          // letras por segundo a velocidad 1× (para estimar tiempos)
 const BL = 40;             // párrafos por bloque al pintar el texto
 
@@ -181,6 +181,7 @@ async function iniciar() {
       pintarBiblio();
     }
   } catch (e) { /* sin estado */ }
+  setTimeout(() => sincronizarBiblioteca(false), 1500);
   setTimeout(() => { const a = $('.arranque'); if (a) { a.classList.add('fuera'); setTimeout(() => a.remove(), 700); } }, 350);
 }
 
@@ -267,13 +268,14 @@ $('#archivo').addEventListener('change', async e => {
   for (const f of archivos) await importarUno(f);
 });
 
-async function importarUno(f) {
+async function importarUno(f, op = {}) {
   const h = hoja({
     titulo: 'Agregando libro', fija: true,
     cuerpo: '<div class="progreso-imp"><svg class="libro-gira ico" viewBox="0 0 24 24">' + IC.libro + '</svg><p style="text-align:center;color:var(--texto);font-weight:600;margin-top:8px">' + esc(f.name) + '</p>' +
       '<div class="barra"><i id="imp-b" style="width:2%"></i></div><p id="imp-t">Abriendo…</p></div>'
   });
   try {
+    const bytes = new Uint8Array(await f.arrayBuffer());
     const r = await importar(f, (x, msg) => { const b = $('#imp-b'), t = $('#imp-t'); if (b) b.style.width = Math.round(x * 100) + '%'; if (t) t.textContent = msg; });
     const { ors } = dividir(r.parrafos);
     if (!ors.length) throw new Error('vacio');
@@ -281,12 +283,14 @@ async function importarUno(f) {
     const id = 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     const meta = { id, titulo: r.titulo, autor: r.autor || '', tipo: r.tipo, idioma: r.idioma, portada: r.portada || '', creado: Date.now(), abierto: 0,
       total, nOr: ors.length, paginas: r.paginas || 0, pos: { i: 0, t: 0, c: 0 }, pct: 0, nuevo: true,
-      md5: r.md5, md5Nombre: r.md5Nombre, archivo: r.archivo };
-    await DB.guardarNuevo(meta, { id, parrafos: r.parrafos, capitulos: r.capitulos });
+      md5: r.md5, md5Nombre: r.md5Nombre, archivo: r.archivo, subido: !!op.nube };
+    await DB.guardarNuevo(meta, { id, parrafos: r.parrafos, capitulos: r.capitulos }, bytes.buffer);
     libros.push(meta);
     h.cerrar();
     pintarBiblio();
-    toast('Listo: ' + meta.titulo + ' · en ' + nombreIdioma(meta.idioma).toLowerCase() + ' · ' + tiempo(total / LPS) + ' de audio');
+    toast((op.nube ? 'Llegó de tu nube: ' : 'Listo: ') + meta.titulo + ' · en ' + nombreIdioma(meta.idioma).toLowerCase() + ' · ' + tiempo(total / LPS) + ' de audio');
+    if (!op.nube && Sync.conectado() && Sync.cfg.libros) subirLibro(meta, bytes);
+    return meta;
   } catch (err) {
     console.error(err);
     const m = err && err.message;
@@ -294,9 +298,51 @@ async function importarUno(f) {
       : m === 'formato' ? 'Solo puedo abrir archivos PDF, EPUB o TXT. Si el EPUB tiene candado (DRM), tampoco se puede abrir.'
       : m === 'vacio' ? 'El archivo no trae texto para leer.'
       : 'No pude leer este archivo. Puede estar dañado o protegido con contraseña.';
+    if (op.nube) { h.cerrar(); marcarIgnorado(f.name, true); toast('No pude abrir ' + f.name + ' (de tu nube)'); return null; }
     h.poner('<div class="progreso-imp"><p style="color:var(--texto);font-size:16px;line-height:1.5;margin-bottom:18px">' + esc(msj) + '</p><button class="boton" data-a="cerrar" style="width:100%;justify-content:center">Entendido</button></div>');
     h.fija = false;
   }
+}
+
+// ---------- Libros en tu servidor (para pasarlos al Kindle y traerlos de él) ----------
+const LLAVE_IGN = 'milector.ignorados';
+function ignorados() { try { return new Set(JSON.parse(localStorage.getItem(LLAVE_IGN)) || []); } catch (e) { return new Set(); } }
+function marcarIgnorado(nombre, si) {
+  const s = ignorados(); if (si) s.add(nombre); else s.delete(nombre);
+  try { localStorage.setItem(LLAVE_IGN, JSON.stringify([...s])); } catch (e) { /* lleno */ }
+}
+async function subirLibro(meta, bytes) {
+  try {
+    if (!bytes) { const a = await DB.archivo(meta.id); if (!a || !a.datos) return false; bytes = new Uint8Array(a.datos); }
+    await Sync.subirLibro(meta.archivo, bytes);
+    meta.subido = true; await DB.guardarLibro(meta);
+    return true;
+  } catch (e) { return false; }
+}
+let sincronizandoBib = false, ultimaBib = 0;
+async function sincronizarBiblioteca(manual) {
+  if (sincronizandoBib || !Sync.conectado() || !Sync.cfg.libros) { if (manual && !Sync.conectado()) toast('Primero conecta tu servidor en Ajustes'); return; }
+  if (!manual && Date.now() - ultimaBib < 120000) return;
+  sincronizandoBib = true; ultimaBib = Date.now();
+  let subidos = 0, bajados = 0;
+  try {
+    const remotos = await Sync.listarLibros();
+    const enNube = new Set(remotos.map(r => r.nombre));
+    for (const b of libros) {
+      if (b.archivo && !enNube.has(b.archivo) && (!b.subido || manual)) { if (await subirLibro(b)) subidos++; }
+      else if (b.archivo && enNube.has(b.archivo) && !b.subido) { b.subido = true; DB.guardarLibro(b).catch(() => {}); }
+    }
+    const aqui = new Set(libros.map(b => b.archivo).filter(Boolean)), ign = ignorados();
+    const nuevos = remotos.filter(r => /\.(pdf|epub|txt)$/i.test(r.nombre) && !aqui.has(r.nombre) && !ign.has(r.nombre));
+    for (const r of nuevos) {
+      const bytes = await Sync.bajarLibro(r.nombre);
+      if (await importarUno(new File([bytes], r.nombre), { nube: true })) bajados++;
+    }
+    if (manual) toast(bajados || subidos ? (bajados ? bajados + (bajados === 1 ? ' libro nuevo' : ' libros nuevos') : '') + (bajados && subidos ? ' · ' : '') + (subidos ? subidos + ' subido' + (subidos === 1 ? '' : 's') : '') : 'Tu biblioteca ya está al día');
+    else if (subidos) toast(subidos === 1 ? 'Subí 1 libro a tu servidor' : 'Subí ' + subidos + ' libros a tu servidor');
+  } catch (e) {
+    if (manual) toast(e.message === 'clave' ? 'Revisa tu usuario y contraseña en Ajustes' : 'No pude conectarme con tu servidor');
+  } finally { sincronizandoBib = false; }
 }
 
 // ---------- Libro ----------
@@ -707,6 +753,7 @@ Voz.on('estado', d => {
 Voz.on('temporizador', () => { est.fin = 0; est.pararEn = null; pintarChips(); toast('Temporizador: lectura en pausa'); });
 
 document.addEventListener('visibilitychange', async () => {
+  if (!document.hidden) setTimeout(() => sincronizarBiblioteca(false), 800);
   if (document.hidden || !L) { if (L) { guardarPos(true); subirAvance(true); } return; }
   try {
     const e = await Voz.estado();
@@ -985,8 +1032,19 @@ function menuLibro(id) {
       if (L && L.meta.id === id) { est.i = 0; if (est.cargado === id) await Voz.saltar(0); }
       h.cerrar(); pintarBiblio(); toast('Listo: empieza desde el inicio');
     }
-    if (a === 'borrar') {
-      if (!confirmar) { confirmar = true; el.querySelector('#b-txt').textContent = 'Toca otra vez para quitarlo'; return; }
+    if (a === 'borrar' || a === 'borrar-nube') {
+      if (a === 'borrar' && !confirmar) {
+        confirmar = true;
+        if (Sync.conectado() && b.archivo && b.subido) {
+          el.outerHTML = '<button class="fila peligro" data-a="borrar">' + ico('basura') + '<div class="txt"><b>Quitar solo de este iPhone</b><span>Sigue en tu servidor; no se vuelve a bajar solo</span></div></button>' +
+            '<button class="fila peligro" data-a="borrar-nube">' + ico('basura') + '<div class="txt"><b>Quitar también de tu servidor</b><span>El Kindle ya no lo verá en la nube (si ya lo bajó, ahí se queda)</span></div></button>';
+        } else el.querySelector('#b-txt').textContent = 'Toca otra vez para quitarlo';
+        return;
+      }
+      if (b.archivo) {
+        if (a === 'borrar-nube') { try { await Sync.borrarLibro(b.archivo); } catch (e) { /* sin conexión */ } marcarIgnorado(b.archivo, false); }
+        else marcarIgnorado(b.archivo, true);
+      }
       if (L && L.meta.id === id) { if (est.cargado === id) await Voz.detener(); L = null; est.cargado = ''; est.sonando = false; }
       await DB.borrar(id); libros = libros.filter(x => x.id !== id);
       h.cerrar(); pintarBiblio(); toast('Libro quitado');
@@ -1010,11 +1068,15 @@ async function hojaAjustes() {
         '<div style="display:flex;gap:10px"><button class="boton" data-a="ko-entrar" style="flex:1;justify-content:center">Iniciar sesión</button><button class="boton sec" data-a="ko-crear" style="flex:1;justify-content:center">Crear cuenta</button></div>';
     } else {
       h += '<div class="lista"><div class="fila"><div class="txt"><b>Conectado como ' + esc(Sync.cfg.usuario) + '</b><span>' + esc(Sync.cfg.servidor.replace(/^https?:\/\//, '')) + '</span></div><svg class="ico" viewBox="0 0 24 24" style="color:#5BBE73">' + IC.check + '</svg></div>' +
-        '<button class="fila" data-a="ko-auto"><div class="txt"><b>Sincronizar solo</b><span>Al abrir un libro te pregunta si quieres ir a donde vas en el Kindle, y guarda tu avance al pausar</span></div><span class="interruptor' + (Sync.cfg.auto ? ' on' : '') + '"><i></i></span></button></div>' +
+        '<button class="fila" data-a="ko-auto"><div class="txt"><b>Sincronizar solo</b><span>Al abrir un libro te pregunta si quieres ir a donde vas en el Kindle, y guarda tu avance al pausar</span></div><span class="interruptor' + (Sync.cfg.auto ? ' on' : '') + '"><i></i></span></button>' +
+        '<button class="fila" data-a="ko-libros"><div class="txt"><b>Pasar libros entre iPhone y Kindle</b><span>Lo que agregas aquí se sube a tu servidor, y lo que subes desde el Kindle se baja solo aquí</span></div><span class="interruptor' + (Sync.cfg.libros ? ' on' : '') + '"><i></i></span></button>' +
+        (Sync.cfg.libros ? '<button class="fila" data-a="ko-bib">' + ico('libro') + '<div class="txt"><b>Sincronizar libros ahora</b></div></button>' : '') + '</div>' +
         '<div class="etq">Cómo reconoce los libros (igual que en KOReader)</div>' + segmento([['binario', 'Por contenido'], ['nombre', 'Por nombre']], Sync.cfg.metodo, 'ko-metodo') +
         '<button class="fila peligro" data-a="ko-salir"><div class="txt"><b>Cerrar sesión</b></div></button>';
     }
-    h += '<p class="nota"><b>En el Kindle:</b> abre un libro › menú de arriba › <b>herramientas (llave)</b> › <b>Sincronización de progreso</b> › <b>Registrarse / Iniciar sesión</b> con el mismo usuario. Deja «Coincidencia de documentos» en <b>Binario</b> (= «Por contenido»). El libro tiene que ser el mismo archivo PDF o EPUB en los dos lados.</p>';
+    const srv = esc((Sync.cfg.servidor || SERVIDOR_KOREADER).replace(/\/+$/, ''));
+    h += '<p class="nota"><b>Avance en el Kindle:</b> abre un libro › menú de arriba › <b>herramientas (llave)</b> › <b>Sincronización de progreso</b>. En «Servidor de sincronización personalizado» pon <b>' + srv + '</b> e <b>inicia sesión</b> con el mismo usuario. Deja «Coincidencia de documentos» en <b>Binario</b>.</p>' +
+      (srv.indexOf('koreader.rocks') < 0 ? '<p class="nota"><b>Libros en el Kindle:</b> en la pantalla de archivos › menú de arriba › <b>herramientas (llave)</b> › <b>Almacenamiento en la nube</b> › <b>+</b> › <b>WebDAV</b>. Dirección: <b>' + srv + '/libros</b>, con tu mismo usuario y contraseña. Dentro, en el menú, «<b>Sync settings</b>» elige una carpeta del Kindle, y «<b>Sync now</b>» baja los libros nuevos. Para mandar uno del Kindle al iPhone usa «<b>Upload file</b>».</p>' : '');
     return h;
   };
   const cuerpo = () => '<div class="etq">Voz que prefieres</div>' + segmento([['f', 'Mujer'], ['m', 'Hombre']], A.genero, 'genero') +
@@ -1035,11 +1097,14 @@ async function hojaAjustes() {
         toast('Conectado con KOReader'); vibrar();
         h.poner(cuerpo());
         if (L) subirAvance(true);
+        sincronizarBiblioteca(true);
       } catch (e) {
         msj.style.color = '#FF8A7A';
         msj.textContent = { existe: 'Ese usuario ya existe. Si es tuyo, usa «Iniciar sesión».', clave: 'Usuario o contraseña incorrectos.', servidor: 'El servidor respondió con un error. Revisa la dirección.', red: 'No pude conectarme. Revisa tu internet o la dirección del servidor.' }[e.message] || 'No se pudo conectar.';
       }
     }
+    if (a === 'ko-libros') { Sync.cfg.libros = !Sync.cfg.libros; Sync.guardar(); el.querySelector('.interruptor').classList.toggle('on', Sync.cfg.libros); setTimeout(() => h.poner(cuerpo()), 250); if (Sync.cfg.libros) sincronizarBiblioteca(true); }
+    if (a === 'ko-bib') sincronizarBiblioteca(true);
     if (a === 'ko-auto') { Sync.cfg.auto = !Sync.cfg.auto; Sync.guardar(); el.querySelector('.interruptor').classList.toggle('on', Sync.cfg.auto); }
     if (a === 'ko-metodo') { moverSegmento(el); Sync.cfg.metodo = el.dataset.v; Sync.guardar(); }
     if (a === 'ko-salir') { Sync.salir(); h.poner(cuerpo()); toast('Sesión de KOReader cerrada'); }

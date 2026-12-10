@@ -12,6 +12,7 @@ function leer() {
   if (!c.dispositivo) c.dispositivo = md5(String(Date.now()) + Math.random()).toUpperCase();
   if (!c.metodo) c.metodo = 'binario';
   if (c.auto == null) c.auto = true;
+  if (c.libros == null) c.libros = true;
   return c;
 }
 
@@ -80,6 +81,62 @@ export const Sync = {
     return r.datos;
   },
 
+  // ---------- Biblioteca en tu servidor (carpeta /libros/, la misma que ve KOReader por WebDAV) ----------
+  urlLibro(nombre) { return this.cfg.servidor.replace(/\/+$/, '') + '/libros/' + (nombre ? encodeURIComponent(nombre) : ''); },
+  cabeceras(extra) { return Object.assign({ 'x-auth-user': this.cfg.usuario, 'x-auth-key': this.cfg.clave }, extra || {}); },
+  nativo() { const C = window.Capacitor; return C && C.isNativePlatform && C.isNativePlatform() && C.Plugins && C.Plugins.CapacitorHttp; },
+
+  async listarLibros() {
+    const url = this.urlLibro(''), headers = this.cabeceras({ Depth: '1', 'Content-Type': 'application/xml' });
+    const H = this.nativo();
+    let status, texto;
+    if (H) { const r = await H.request({ url, method: 'PROPFIND', headers, responseType: 'text', connectTimeout: 15000, readTimeout: 30000 }); status = r.status; texto = typeof r.data === 'string' ? r.data : ''; }
+    else { const r = await fetch(url, { method: 'PROPFIND', headers }); status = r.status; texto = await r.text(); }
+    if (status === 401) throw new Error('clave');
+    if (status !== 207) throw new Error('servidor');
+    const d = new DOMParser().parseFromString(texto, 'application/xml');
+    const lista = [];
+    Array.from(d.getElementsByTagNameNS('DAV:', 'response')).forEach(r => {
+      const href = (r.getElementsByTagNameNS('DAV:', 'href')[0] || {}).textContent || '';
+      if (r.getElementsByTagNameNS('DAV:', 'collection').length) return;
+      const nombre = decodeURIComponent(href.split('/').pop());
+      const tam = +((r.getElementsByTagNameNS('DAV:', 'getcontentlength')[0] || {}).textContent || 0);
+      if (nombre) lista.push({ nombre, tam });
+    });
+    return lista;
+  },
+
+  async subirLibro(nombre, bytes) {
+    const url = this.urlLibro(nombre), H = this.nativo();
+    let status;
+    if (H) {
+      const r = await H.request({ url, method: 'PUT', headers: this.cabeceras({ 'Content-Type': 'application/octet-stream' }), data: aBase64(bytes), dataType: 'file', connectTimeout: 15000, readTimeout: 120000 });
+      status = r.status;
+    } else {
+      status = (await fetch(url, { method: 'PUT', headers: this.cabeceras({ 'Content-Type': 'application/octet-stream' }), body: bytes })).status;
+    }
+    if (status === 401) throw new Error('clave');
+    if (status < 200 || status > 299) throw new Error('servidor');
+  },
+
+  async bajarLibro(nombre) {
+    const url = this.urlLibro(nombre), H = this.nativo();
+    if (H) {
+      const r = await H.request({ url, method: 'GET', headers: this.cabeceras(), responseType: 'arraybuffer', connectTimeout: 15000, readTimeout: 120000 });
+      if (r.status !== 200) throw new Error('servidor');
+      return deBase64(r.data);
+    }
+    const r = await fetch(url, { headers: this.cabeceras() });
+    if (r.status !== 200) throw new Error('servidor');
+    return new Uint8Array(await r.arrayBuffer());
+  },
+
+  async borrarLibro(nombre) {
+    const url = this.urlLibro(nombre), H = this.nativo();
+    if (H) await H.request({ url, method: 'DELETE', headers: this.cabeceras() });
+    else await fetch(url, { method: 'DELETE', headers: this.cabeceras() });
+  },
+
   async bajar(libro) {
     const doc = this.documento(libro);
     if (!this.conectado() || !doc) return null;
@@ -91,3 +148,14 @@ export const Sync = {
     return d;
   }
 };
+
+function aBase64(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function deBase64(b64) {
+  const s = atob(b64 || ''), out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
