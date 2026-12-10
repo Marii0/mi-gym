@@ -42,6 +42,14 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "1.7.0",
+          "date": "2026-12-09",
+          "localizedDescription": "Susurros: cuando el libro dice que un personaje susurra, la voz de IA lo dice en susurro (sin internet). Texto tachado: se ve tachado y la voz avisa «tachado:», lo salta o lo lee normal. Las preguntas suenan más como pregunta.",
+          "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/lector/MiLector.ipa",
+          "size": 13630458,
+          "minOSVersion": "14.0"
+        },
+        {
           "version": "1.6.0",
           "date": "2026-12-09",
           "localizedDescription": "Voces de IA (Supertonic 3) dentro del iPhone: 10 voces naturales que funcionan sin internet. La misma voz dice bien lo que esté en inglés o francés. Se bajan una vez (145 MB) desde Voz.",
