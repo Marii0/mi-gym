@@ -5,7 +5,7 @@ import { dividir, detectar, cargarDiccionarios, IDIOMAS_DETECTABLES, cargarPronu
 import { Voz } from './voz.js';
 import { Sync, SERVIDOR_KOREADER } from './kosync.js';
 
-const VERSION = '1.7.5';
+const VERSION = '1.7.6';
 const LPS = 14.5;          // letras por segundo a velocidad 1× (para estimar tiempos)
 const BL = 40;             // párrafos por bloque al pintar el texto
 
@@ -798,13 +798,17 @@ async function revisarKindle(manual) {
     // se usa el % que el plugin del Kindle reporta en su historial o colecciones.
     const d = datoKindle(L.meta.archivo), local = est.i / Math.max(1, L.ors.length - 1);
     const fechaK = ((kindle && kindle.fecha) || 0) * 1000;
-    if (d && d.porcentaje > 0 && d.estado !== 'complete' && Math.abs(d.porcentaje - local) > 0.02 && (manual || fechaK > ((L.meta.pos && L.meta.pos.t) || 0))) {
+    // Si el Kindle va más adelante, siempre se ofrece (abrir el libro aquí no cuenta como haber leído);
+    // si va más atrás, solo si lo del Kindle es más nuevo.
+    const adelante = d && d.porcentaje - local > 0.02;
+    if (d && d.porcentaje > 0 && d.estado !== 'complete' && Math.abs(d.porcentaje - local) > 0.02 && (manual || adelante || fechaK > ((L.meta.pos && L.meta.pos.t) || 0))) {
       r = { porcentaje: d.porcentaje, device: 'Kindle', timestamp: fechaK / 1000 };
     } else { if (manual) { await subirAvance(true); toast('Listo: tu avance quedó guardado para el Kindle'); } return; }
   }
-  const i = r.porcentaje != null ? indicePorPorcentaje(L.ors, r.porcentaje) : indiceDeKO(r);
+  let i = r.porcentaje != null ? indicePorPorcentaje(L.ors, r.porcentaje) : indiceDeKO(r);
+  { const d = datoKindle(L.meta.archivo); if (r.porcentaje == null && d && d.porcentaje > 0 && d.estado !== 'complete' && (d.fecha || 0) > (r.timestamp || 0)) { const j = indicePorPorcentaje(L.ors, d.porcentaje); if (j > i + 2) i = j; } }
   if (Math.abs(i - est.i) <= 2) { if (manual) toast('Ya van parejos con el Kindle'); return; }
-  if (!manual && (r.timestamp || 0) * 1000 < ((L.meta.pos && L.meta.pos.t) || 0)) { subirAvance(true); return; }
+  if (!manual && i <= est.i + 2 && (r.timestamp || 0) * 1000 < ((L.meta.pos && L.meta.pos.t) || 0)) { subirAvance(true); return; }
   const n = Math.max(1, L.ors.length - 1);
   const donde = i2 => { const c = capituloDe(i2), pg = paginaDe(i2); return (c ? c.t : pg ? 'página ' + pg : '') + ' · ' + Math.round(i2 / n * 100) + ' %'; };
   const h = hoja({ titulo: 'Avance en ' + (r.device && r.device !== 'Mi Lector' ? r.device : 'tu Kindle'), cuerpo:
