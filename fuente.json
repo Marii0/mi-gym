@@ -42,6 +42,14 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "1.6.0",
+          "date": "2026-12-09",
+          "localizedDescription": "Voces de IA (Supertonic 3) dentro del iPhone: 10 voces naturales que funcionan sin internet. La misma voz dice bien lo que esté en inglés o francés. Se bajan una vez (145 MB) desde Voz.",
+          "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/lector/MiLector.ipa",
+          "size": 13619575,
+          "minOSVersion": "14.0"
+        },
+        {
           "version": "1.5.0",
           "date": "2026-12-09",
           "localizedDescription": "Pestaña Biblioteca con colecciones (tuyas y las de tu Kindle), filtros y orden. Menú ⋯ arreglado y al mantener presionado un libro: marcar como terminado, agregar a colección, editar título y autor.",

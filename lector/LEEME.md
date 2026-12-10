@@ -56,7 +56,15 @@ También queda como acción «Mi Lector: sincronizar» para un gesto o un botón
 
 Cómo se reconoce el libro: igual que KOReader, con el MD5 de pedazos del archivo (`js/md5.js`). La posición va como número de página en los PDF y como *xpointer* en los EPUB (`/body/DocFragment[3]/body/div/p[5]`); si no se puede ubicar exacto, se usa el porcentaje. Los TXT no se sincronizan. Los libros agregados antes de la versión 1.3 hay que volverlos a agregar.
 
-## Voces más naturales
+## Voces de IA (Supertonic 3)
+
+Desde la versión 1.6, Mi Lector trae un segundo motor de voz: **Supertonic 3** (Supertone, código MIT), que corre dentro del iPhone con [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). Son 10 voces (Mujer 1 a 5 y Hombre 1 a 5) que funcionan sin internet. La misma voz habla 31 idiomas, así que las frases en inglés o francés se dicen con su acento sin cambiar de voz.
+
+- Los archivos de la voz (unos 145 MB) se bajan una sola vez desde el release `voces-supertonic3` de este repositorio (lo publica el workflow la primera vez).
+- `native/VozIA.swift` carga el modelo y genera el audio; `VozMotor.swift` lo toca con AVAudioEngine, dos oraciones por delante para que no haya silencios.
+- Con la voz de IA se resalta la oración, pero no palabra por palabra.
+
+## Voces del iPhone
 
 Las voces "Básicas" suenan robóticas. En el iPhone ve a **Ajustes › Accesibilidad › Contenido leído › Voces › Español** y descarga las que digan **Mejorada** o **Premium** (por ejemplo Paulina o Mónica de mujer, y Jorge o Juan de hombre). Se bajan una vez y después funcionan sin internet; la app las muestra solas.
 
