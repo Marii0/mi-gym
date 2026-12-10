@@ -160,7 +160,8 @@ local function leerColecciones()
     ReadCollection:_read()
     local salida, archivos = {}, {}
     for nombre, coll in pairs(ReadCollection.coll or {}) do
-        local libros = {}
+        -- Marcada como lista: si queda vacía, el JSON sale [] y no {}
+        local libros = setmetatable({}, { __jsontype = "array" })
         for ruta, item in pairs(coll) do
             local archivo = ruta:match("([^/]+)$")
             local ext = (archivo:match("%.([^.]+)$") or ""):lower()

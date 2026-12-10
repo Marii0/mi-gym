@@ -5,7 +5,7 @@ import { dividir, detectar, cargarDiccionarios, IDIOMAS_DETECTABLES, cargarPronu
 import { Voz } from './voz.js';
 import { Sync, SERVIDOR_KOREADER } from './kosync.js';
 
-const VERSION = '1.7.2';
+const VERSION = '1.7.3';
 const LPS = 14.5;          // letras por segundo a velocidad 1× (para estimar tiempos)
 const BL = 40;             // párrafos por bloque al pintar el texto
 
@@ -283,7 +283,15 @@ const LLAVE_COL = 'milector.colecciones', LLAVE_KINDLE = 'milector.kindle', LLAV
 const leerJSON = (k, def) => { try { return JSON.parse(localStorage.getItem(k)) || def; } catch (e) { return def; } };
 const guardarJSON = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* lleno */ } };
 let colecciones = leerJSON(LLAVE_COL, []);           // [{ id, nombre, libros: [idLibro], creado }]
-let kindle = leerJSON(LLAVE_KINDLE, null);           // { fecha, colecciones: [{ nombre, libros: [{ archivo, estado, porcentaje }] }] }
+// El plugin del Kindle (Lua) guarda las listas vacías como {} en lugar de []: aquí todo se vuelve lista.
+const comoLista = x => Array.isArray(x) ? x : (x && typeof x === 'object' ? Object.values(x) : []);
+function limpiarKindle(k) {
+  if (!k || typeof k !== 'object') return null;
+  k.colecciones = comoLista(k.colecciones).filter(c => c && typeof c === 'object').map(c => ({ ...c, nombre: String(c.nombre || 'Sin nombre'), libros: comoLista(c.libros).filter(x => x && x.archivo) }));
+  k.terminados = comoLista(k.terminados).filter(x => x && x.archivo);
+  return k;
+}
+let kindle = limpiarKindle(leerJSON(LLAVE_KINDLE, null));           // { fecha, colecciones: [{ nombre, libros: [{ archivo, estado, porcentaje }] }] }
 let nubeKindle = leerJSON(LLAVE_NUBE_K, []);         // archivos que el Kindle subió: [{ nombre, tam }]
 const guardarColecciones = () => guardarJSON(LLAVE_COL, colecciones);
 const nombreColeccion = n => n === 'favorites' ? 'Favoritos' : n;
@@ -596,7 +604,7 @@ async function sincronizarBiblioteca(manual) {
     const remotos = await Sync.listarLibros();
     try {
       nubeKindle = await Sync.listarLibros('kindle'); guardarJSON(LLAVE_NUBE_K, nubeKindle);
-      const k = await Sync.leerJSON('.milector/colecciones.json');
+      const k = limpiarKindle(await Sync.leerJSON('.milector/colecciones.json'));
       if (k) {
         kindle = k; guardarJSON(LLAVE_KINDLE, kindle);
         // Lo que en el Kindle está terminado, aquí también
@@ -622,7 +630,8 @@ async function sincronizarBiblioteca(manual) {
     if (manual) toast(bajados || subidos ? (bajados ? bajados + (bajados === 1 ? ' libro nuevo' : ' libros nuevos') : '') + (bajados && subidos ? ' · ' : '') + (subidos ? subidos + ' subido' + (subidos === 1 ? '' : 's') : '') : 'Tu biblioteca ya está al día');
     else if (subidos) toast(subidos === 1 ? 'Subí 1 libro a tu servidor' : 'Subí ' + subidos + ' libros a tu servidor');
   } catch (e) {
-    if (manual) toast(e.message === 'clave' ? 'Revisa tu usuario y contraseña en Ajustes' : 'No pude conectarme con tu servidor');
+    console.error(e);
+    if (manual) toast(e.message === 'clave' ? 'Revisa tu usuario y contraseña en Ajustes' : e.message === 'red' || e.message === 'servidor' || /network|conex|timed out|offline/i.test(e.message || '') ? 'No pude conectarme con tu servidor' : 'Algo falló al sincronizar: ' + (e.message || e));
   } finally { sincronizandoBib = false; }
 }
 
