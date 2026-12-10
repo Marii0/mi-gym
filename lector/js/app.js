@@ -5,7 +5,7 @@ import { dividir, detectar, cargarDiccionarios, IDIOMAS_DETECTABLES, cargarPronu
 import { Voz } from './voz.js';
 import { Sync, SERVIDOR_KOREADER } from './kosync.js';
 
-const VERSION = '1.7.3';
+const VERSION = '1.7.4';
 const LPS = 14.5;          // letras por segundo a velocidad 1× (para estimar tiempos)
 const BL = 40;             // párrafos por bloque al pintar el texto
 
@@ -289,6 +289,8 @@ function limpiarKindle(k) {
   if (!k || typeof k !== 'object') return null;
   k.colecciones = comoLista(k.colecciones).filter(c => c && typeof c === 'object').map(c => ({ ...c, nombre: String(c.nombre || 'Sin nombre'), libros: comoLista(c.libros).filter(x => x && x.archivo) }));
   k.terminados = comoLista(k.terminados).filter(x => x && x.archivo);
+  // Historial de KOReader (lo último que abriste, esté o no en una colección), del más reciente al más viejo
+  k.recientes = comoLista(k.recientes).filter(x => x && x.archivo).sort((a, b) => (b.fecha || 0) - (a.fecha || 0));
   return k;
 }
 let kindle = limpiarKindle(leerJSON(LLAVE_KINDLE, null));           // { fecha, colecciones: [{ nombre, libros: [{ archivo, estado, porcentaje }] }] }
@@ -299,12 +301,18 @@ const libroPorArchivo = a => libros.find(b => b.archivo === a);
 
 function todasColecciones() {
   const r = colecciones.map(c => ({ id: c.id, nombre: c.nombre, origen: 'propia', items: c.libros.map(id => libros.find(b => b.id === id)).filter(Boolean).map(b => ({ libro: b })) }));
+  const itemKindle = x => ({ libro: libroPorArchivo(x.archivo), archivo: x.archivo, estado: x.estado, porcentaje: x.porcentaje, enNube: nubeKindle.some(n => n.nombre === x.archivo) });
+  const rec = (kindle && kindle.recientes) || [];
+  const leyendo = rec.filter(x => x.estado !== 'complete');
+  if (leyendo.length) r.push({ id: 'kl', nombre: 'Leyendo en el Kindle', origen: 'kindle', items: leyendo.map(itemKindle) });
+  if (rec.length) r.push({ id: 'kh', nombre: 'Recientes del Kindle', origen: 'kindle', items: rec.map(itemKindle) });
   ((kindle && kindle.colecciones) || []).forEach((c, k) => {
-    const items = (c.libros || []).map(x => ({ libro: libroPorArchivo(x.archivo), archivo: x.archivo, estado: x.estado, porcentaje: x.porcentaje, enNube: nubeKindle.some(n => n.nombre === x.archivo) }));
-    r.push({ id: 'k' + k, nombre: nombreColeccion(c.nombre), origen: 'kindle', items });
+    r.push({ id: 'k' + k, nombre: nombreColeccion(c.nombre), origen: 'kindle', items: (c.libros || []).map(itemKindle) });
   });
   return r;
 }
+// Lo que estás leyendo en el Kindle (del historial de KOReader)
+function leyendoEnKindle() { return (todasColecciones().find(c => c.id === 'kl') || { items: [] }).items; }
 const nLibros = n => n + (n === 1 ? ' libro' : ' libros');
 const terminado = b => !!(b && (b.terminado || (b.pct || 0) >= 0.99));
 
@@ -322,7 +330,7 @@ function tarjetaLibro(b, k, extra) {
     '<div class="barra"><i style="width:' + (terminado(b) ? 100 : pct) + '%"></i></div><b>' + esc(b.titulo) + '</b><span class="sub">' + esc(b.autor ? b.autor + ' · ' : '') + (extra || sub) + '</span></div>';
 }
 function tarjetaNube(it, k) {
-  const fake = { titulo: it.archivo.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' '), autor: '' };
+  const fake = { titulo: it.archivo.replace(/\.[^.]+$/, '').replace(/\s*\(\d+\)$/, '').replace(/[_]+/g, ' '), autor: '' };
   const est2 = it.estado === 'complete' ? 'Terminado en el Kindle' : it.porcentaje ? Math.round(it.porcentaje * 100) + ' % en el Kindle' : 'En tu Kindle';
   return '<div class="libro nube" role="button" tabindex="0" data-a="' + (it.enNube ? 'bajar-kindle' : 'no-subido') + '" data-archivo="' + esc(it.archivo) + '" style="animation-delay:' + Math.min(k * 40, 400) + 'ms">' + portadaHtml(fake) +
     '<span class="bajar">' + ico(it.enNube ? 'abajo' : 'libro') + '</span><b>' + esc(fake.titulo) + '</b><span class="sub">' + est2 + '</span></div>';
@@ -360,6 +368,9 @@ function htmlInicio() {
   }
   const leyendo = orden.filter(b => b.abierto && !terminado(b) && b !== ultimo);
   if (leyendo.length) h += '<div class="seccion-t">Leyendo · ' + leyendo.length + '</div><div class="fila-h">' + leyendo.map((b, k) => tarjetaLibro(b, k)).join('') + '</div>';
+  const enKindle = leyendoEnKindle().filter(it => !(it.libro && (it.libro === ultimo || leyendo.includes(it.libro))));
+  if (enKindle.length) h += '<div class="seccion-t con-boton">Leyendo en el Kindle<button data-a="abrir-col" data-col="kl">Ver todos</button></div><div class="fila-h">' +
+    enKindle.slice(0, 12).map((it, k) => it.libro ? tarjetaLibro(it.libro, k) : tarjetaNube(it, k)).join('') + '</div>';
   const cols = todasColecciones().filter(c => c.items.length);
   if (cols.length) h += '<div class="seccion-t con-boton">Colecciones<button data-a="ir-colecciones">Ver todas</button></div><div class="fila-h cols">' +
     cols.slice(0, 8).map((c, k) => '<div class="coleccion" role="button" data-a="abrir-col" data-col="' + c.id + '" style="animation-delay:' + k * 40 + 'ms">' + portadaColeccion(c) + '<b>' + esc(c.nombre) + '</b><span class="sub">' + (c.origen === 'kindle' ? 'Kindle · ' : '') + c.items.length + ' libros</span></div>').join('') + '</div>';

@@ -34,6 +34,9 @@ local MiLector = WidgetContainer:extend{
 }
 
 local EXTENSIONES = { pdf = true, epub = true, txt = true }
+-- Versión del plugin. Al sincronizar revisa si hay una más nueva en GitHub y se actualiza solo.
+local VERSION = 3
+local URL_PLUGIN = "https://raw.githubusercontent.com/Marii0/mi-gym/main/lector/kindle/milector.koplugin/main.lua"
 
 function MiLector:init()
     self.ajustes = G_reader_settings:readSetting("milector") or {}
@@ -185,6 +188,34 @@ local function leerColecciones()
     return salida, archivos
 end
 
+-- Historial de KOReader: los últimos libros abiertos, estén o no en una colección
+local function leerHistorial(archivos, maximo)
+    local ok, ReadHistory = pcall(require, "readhistory")
+    local salida = setmetatable({}, { __jsontype = "array" })
+    if not ok or not ReadHistory then return salida end
+    if ReadHistory.reload then pcall(function() ReadHistory:reload() end) end
+    for _i, item in ipairs(ReadHistory.hist or {}) do
+        if #salida >= (maximo or 30) then break end
+        local ruta = item.file
+        if ruta and lfs.attributes(ruta, "mode") == "file" then
+            local archivo = ruta:match("([^/]+)$")
+            local ext = (archivo:match("%.([^.]+)$") or ""):lower()
+            if EXTENSIONES[ext] then
+                local estado, porcentaje
+                if DocSettings:hasSidecarFile(ruta) then
+                    local ds = DocSettings:open(ruta)
+                    local resumen = ds:readSetting("summary")
+                    estado = resumen and resumen.status
+                    porcentaje = ds:readSetting("percent_finished")
+                end
+                table.insert(salida, { archivo = archivo, fecha = item.time, estado = estado, porcentaje = porcentaje, tam = lfs.attributes(ruta, "size") })
+                archivos[archivo] = ruta
+            end
+        end
+    end
+    return salida
+end
+
 function MiLector:aviso(texto, tiempo)
     if self.mensaje then UIManager:close(self.mensaje) end
     self.mensaje = InfoMessage:new{ text = texto, timeout = tiempo }
@@ -217,6 +248,7 @@ function MiLector:hacerSincronizacion(interactivo)
 
     -- 1) Colecciones y libros del Kindle → servidor
     local colecciones, archivos = leerColecciones()
+    local recientes = leerHistorial(archivos, 30)
     local subidos, fallos = 0, 0
     if self.ajustes.subir_colecciones then
         local remotos = listar(c, "/kindle/") or {}
@@ -237,7 +269,7 @@ function MiLector:hacerSincronizacion(interactivo)
             end
         end
     end
-    local cuerpo = json.encode({ dispositivo = "Kindle", fecha = os.time(), colecciones = colecciones })
+    local cuerpo = json.encode({ dispositivo = "Kindle", fecha = os.time(), colecciones = colecciones, recientes = recientes })
     pedir(c, "PUT", "/.milector/colecciones.json", {
         headers = { ["Content-Length"] = #cuerpo, ["Content-Type"] = "application/json" },
         source = ltn12.source.string(cuerpo),
@@ -280,6 +312,32 @@ function MiLector:hacerSincronizacion(interactivo)
     if fallos > 0 then table.insert(partes, string.format(_("%d no se pudieron pasar"), fallos)) end
     if interactivo or bajados > 0 then self:aviso("Mi Lector:\n" .. table.concat(partes, "\n"), 6) end
     self.ultima = os.time()
+    local ok, err = pcall(function() self:actualizarPlugin(URL_PLUGIN) end)
+    if not ok then logger.warn("MiLector: no se pudo revisar actualización", err) end
+end
+
+-- Baja la versión nueva del plugin (si la hay) y reemplaza main.lua. Se usa al reiniciar KOReader.
+function MiLector:actualizarPlugin(url)
+    if not self.path or self.actualizado then return false end
+    local sink = {}
+    socketutil:set_timeout(socketutil.LARGE_BLOCK_TIMEOUT or 10, socketutil.LARGE_TOTAL_TIMEOUT or 30)
+    local code = socket.skip(1, http.request{ url = url, method = "GET", sink = ltn12.sink.table(sink) })
+    socketutil:reset_timeout()
+    if code ~= 200 then return false end
+    local nuevo = table.concat(sink)
+    local v = tonumber(nuevo:match("local VERSION = (%d+)"))
+    if not v or v <= VERSION then return false end
+    -- Solo si es de verdad el plugin y se puede cargar
+    if not nuevo:find("function MiLector:hacerSincronizacion", 1, true) or not loadstring(nuevo) then return false end
+    local destino = self.path .. "/main.lua"
+    local f = io.open(destino .. ".nuevo", "wb")
+    if not f then return false end
+    f:write(nuevo)
+    f:close()
+    if not os.rename(destino .. ".nuevo", destino) then os.remove(destino .. ".nuevo"); return false end
+    self.actualizado = true
+    self:aviso(_("Mi Lector se actualizó.\nReinicia KOReader para usar la versión nueva."), 8)
+    return true
 end
 
 function MiLector:onMiLectorSync()
