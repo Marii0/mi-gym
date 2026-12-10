@@ -18,13 +18,34 @@ public class VozPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "temporizador", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "estado", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "posicion", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "probar", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "probar", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "iaEstado", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "iaDescargar", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "iaProbar", returnType: CAPPluginReturnPromise)
     ]
 
     override public func load() {
         VozMotor.shared.aviso = { [weak self] evento, datos in
             self?.notifyListeners(evento, data: datos)
         }
+        VozIA.shared.avisoDescarga = { [weak self] datos in
+            self?.notifyListeners("ia", data: datos)
+        }
+    }
+
+    private func lista(_ x: Any?) -> [Int: [(o: Int, n: Int, l: String)]] {
+        var partes: [Int: [(o: Int, n: Int, l: String)]] = [:]
+        for y in (x as? [Any] ?? []) {
+            guard let d = y as? [String: Any], let k = numero(d["i"]) else { continue }
+            var l: [(o: Int, n: Int, l: String)] = []
+            for z in (d["s"] as? [Any] ?? []) {
+                if let a = z as? [Any], a.count >= 3, let po = numero(a[0]), let pn = numero(a[1]), let pl = a[2] as? String {
+                    l.append((o: Int(po), n: Int(pn), l: pl))
+                }
+            }
+            if !l.isEmpty { partes[Int(k)] = l }
+        }
+        return partes
     }
 
     private func numero(_ x: Any?) -> Double? {
@@ -64,8 +85,10 @@ public class VozPlugin: CAPPlugin, CAPBridgedPlugin {
         for x in (o["dichos"] as? [Any] ?? []) {
             if let d = x as? [String: Any], let k = numero(d["i"]), let t = d["t"] as? String { dichos[Int(k)] = t }
         }
+        let partesIA = lista(o["partesIA"])
+        let idioma = o["idioma"] as? String ?? "es"
         DispatchQueue.main.async {
-            VozMotor.shared.cargar(libro: libro, oraciones: oraciones, titulo: titulo, autor: autor, portada: portada, capitulos: caps, partes: partes, dichos: dichos)
+            VozMotor.shared.cargar(libro: libro, oraciones: oraciones, titulo: titulo, autor: autor, portada: portada, capitulos: caps, partes: partes, dichos: dichos, partesIA: partesIA, idioma: idioma)
             call.resolve(["i": VozMotor.shared.i])
         }
     }
@@ -103,7 +126,10 @@ public class VozPlugin: CAPPlugin, CAPBridgedPlugin {
             for (k, v) in d { if let id = v as? String { r[k] = id } }
             otras = r
         }
-        DispatchQueue.main.async { VozMotor.shared.config(voz: voz, vel: vel, tono: tono, otras: otras); call.resolve() }
+        let motor = o["motor"] as? String
+        let vozIA = numero(o["vozIA"]).map { Int($0) }
+        let idioma = o["idioma"] as? String
+        DispatchQueue.main.async { VozMotor.shared.config(voz: voz, vel: vel, tono: tono, otras: otras, motor: motor, vozIA: vozIA, idioma: idioma); call.resolve() }
     }
 
     @objc func temporizador(_ call: CAPPluginCall) {
@@ -129,6 +155,25 @@ public class VozPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func posicion(_ call: CAPPluginCall) {
         let libro = (call.options ?? [:])["libro"] as? String ?? ""
         if let p = VozMotor.posicionGuardada(libro) { call.resolve(["i": p.i, "t": p.t]) } else { call.resolve([:]) }
+    }
+
+    @objc func iaEstado(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            call.resolve(["instalado": VozIA.instalado(), "descargando": VozIA.shared.descargando, "total": VozIA.totalBytes, "disponible": true])
+        }
+    }
+
+    @objc func iaDescargar(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { VozIA.shared.descargar(); call.resolve() }
+    }
+
+    @objc func iaProbar(_ call: CAPPluginCall) {
+        let o = call.options ?? [:]
+        let voz = Int(numero(o["voz"]) ?? 0)
+        let texto = o["texto"] as? String ?? "Hola"
+        let idioma = o["idioma"] as? String ?? "es"
+        let vel = Float(numero(o["vel"]) ?? 1)
+        DispatchQueue.main.async { VozMotor.shared.probarIA(voz: voz, texto: texto, idioma: idioma, vel: vel); call.resolve() }
     }
 
     @objc func probar(_ call: CAPPluginCall) {

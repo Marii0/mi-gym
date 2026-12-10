@@ -5,7 +5,7 @@ import { dividir, detectar, cargarDiccionarios, IDIOMAS_DETECTABLES, cargarPronu
 import { Voz } from './voz.js';
 import { Sync, SERVIDOR_KOREADER } from './kosync.js';
 
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 const LPS = 14.5;          // letras por segundo a velocidad 1× (para estimar tiempos)
 const BL = 40;             // párrafos por bloque al pintar el texto
 
@@ -41,7 +41,7 @@ const LLENOS = new Set(['play', 'pausa', 'puntos']);
 const ico = (n, cls = '') => '<svg class="ico ' + (LLENOS.has(n) ? 'lleno ' : '') + cls + '" viewBox="0 0 24 24" aria-hidden="true">' + IC[n] + '</svg>';
 
 // ---------- Ajustes ----------
-const DEF = { genero: 'f', voces: {}, vel: 1, tono: 1, letra: 20, fuente: 'serif', tema: 'oscuro', inter: 1.62, mezcla: true, pronuncia: 'misma' };
+const DEF = { genero: 'f', voces: {}, vel: 1, tono: 1, letra: 20, fuente: 'serif', tema: 'oscuro', inter: 1.62, mezcla: true, pronuncia: 'misma', motor: 'ia', vozIA: null };
 let A = (() => { try { return Object.assign({}, DEF, JSON.parse(localStorage.getItem('milector.ajustes')) || {}); } catch (e) { return { ...DEF }; } })();
 const guardarAj = () => { try { localStorage.setItem('milector.ajustes', JSON.stringify(A)); } catch (e) { /* lleno */ } };
 
@@ -51,6 +51,10 @@ let voces = [];
 let L = null;                 // libro abierto
 const est = { sonando: false, i: 0, fin: 0, pararEn: null, cargado: '' };
 let vista = 'biblio';
+let ia = { instalado: false, disponible: false, descargando: false, hecho: 0, total: 0 };
+const NOMBRES_IA = ['Mujer 1', 'Mujer 2', 'Mujer 3', 'Mujer 4', 'Mujer 5', 'Hombre 1', 'Hombre 2', 'Hombre 3', 'Hombre 4', 'Hombre 5'];
+const vozIAActual = () => A.vozIA != null ? A.vozIA : (A.genero === 'm' ? 5 : 0);
+const usaIA = () => A.motor === 'ia' && ia.instalado;
 let seguir = true, usuario = false;
 
 // ---------- Utilidades ----------
@@ -102,7 +106,7 @@ const vozActual = () => voces.find(v => v.id === vozPara(idiomaLibro(), A.genero
 function configVoz() {
   const B = idiomaLibro(), otras = {};
   ((L && L.usadosVoz) || []).forEach(l => { if (l !== B) { const id = vozPara(l, A.genero); if (id) otras[l] = id; } });
-  return { voz: vozPara(B, A.genero), vel: A.vel, tono: A.tono, otras };
+  return { voz: vozPara(B, A.genero), vel: A.vel, tono: A.tono, otras, motor: A.motor, vozIA: vozIAActual(), idioma: B };
 }
 
 // Pedazos de cada oración que están en otro idioma (los lee una voz de ese idioma).
@@ -176,6 +180,7 @@ async function recargarMotor() {
 async function iniciar() {
   try { libros = await DB.libros(); } catch (e) { libros = []; }
   try { voces = await Voz.voces(); } catch (e) { voces = []; }
+  try { ia = Object.assign(ia, await Voz.iaEstado()); } catch (e) { /* sin IA */ }
   pintarBiblio();
   try {
     const e = await Voz.estado();
@@ -186,6 +191,7 @@ async function iniciar() {
     }
   } catch (e) { /* sin estado */ }
   setTimeout(() => sincronizarBiblioteca(false), 1500);
+  if (ia.disponible && !ia.instalado && !A.avisoIA) setTimeout(hojaPresentarIA, 1200);
   setTimeout(() => { const a = $('.arranque'); if (a) { a.classList.add('fuera'); setTimeout(() => a.remove(), 700); } }, 350);
 }
 
@@ -566,7 +572,9 @@ async function asegurarCargado() {
   if (e.sonando && e.libro !== L.meta.id) await Voz.pausar();
   await Voz.cargar({ libro: L.meta.id, oraciones: L.ors.map(o => o.t), titulo: L.meta.titulo, autor: L.meta.autor, portada: L.meta.portada || '', capitulos: L.caps.map(c => ({ t: c.t, i: c.i })),
     partes: Object.keys(L.voz).map(k => ({ i: +k, s: L.voz[k].map(x => [x.o, x.n, x.l]) })),
-    dichos: Object.keys(L.dichos).map(k => ({ i: +k, t: L.dichos[k] })) });
+    dichos: Object.keys(L.dichos).map(k => ({ i: +k, t: L.dichos[k] })),
+    partesIA: Object.keys(L.partes).map(k => ({ i: +k, s: L.partes[k].map(x => [x.o, x.n, x.l]) })),
+    idioma: idiomaLibro() });
   await Voz.config(configVoz());
   est.cargado = L.meta.id;
 }
@@ -887,7 +895,7 @@ function pintarChips() {
   if (!$('#c-vel')) return;
   $('#c-vel').innerHTML = ico('vel') + '<span>' + fmtVel(A.vel) + '×</span>';
   const v = vozActual();
-  $('#c-voz').innerHTML = ico('voz') + '<span>' + esc(v ? v.nombre : 'Voz') + '</span>';
+  $('#c-voz').innerHTML = ico('voz') + '<span>' + esc(usaIA() ? NOMBRES_IA[vozIAActual()] : v ? v.nombre : 'Voz') + '</span>';
   const activo = est.fin > Date.now() || est.pararEn != null;
   $('#c-dormir').classList.toggle('activo', activo);
   $('#c-dormir').innerHTML = ico('luna') + '<span>' + (est.fin > Date.now() ? Math.ceil((est.fin - Date.now()) / 60000) + ' min' : est.pararEn != null ? 'Fin cap.' : 'Dormir') + '</span>';
@@ -936,6 +944,13 @@ Voz.on('oracion', d => {
   if (mini) { const c = capituloDe(est.i); mini.querySelector('.info span').textContent = c ? c.t : Math.round(est.i / Math.max(1, L.ors.length - 1) * 100) + ' %'; }
 });
 Voz.on('palabra', palabra);
+Voz.on('ia', d => {
+  if (d.error) { ia.descargando = false; toast('Se cortó la descarga de las voces. Inténtalo otra vez con Wi-Fi.'); }
+  else { ia.descargando = !d.listo; ia.hecho = d.hecho || 0; ia.total = d.total || ia.total; if (d.listo) { ia.instalado = true; toast('¡Listas las voces de IA!'); if (L && est.cargado === L.meta.id) Voz.config(configVoz()); pintarChips(); } }
+  document.querySelectorAll('[data-ia-barra]').forEach(b => { b.style.width = Math.round(ia.hecho / Math.max(1, ia.total) * 100) + '%'; });
+  document.querySelectorAll('[data-ia-texto]').forEach(t => { t.textContent = ia.instalado ? 'Listo' : Math.round(ia.hecho / 1048576) + ' de ' + Math.round(ia.total / 1048576) + ' MB'; });
+  if (d.listo || d.error) document.querySelectorAll('[data-ia-refrescar]').forEach(x => x.dispatchEvent(new Event('refrescar', { bubbles: true })));
+});
 Voz.on('estado', d => {
   est.sonando = !!d.sonando;
   if (d.i != null && L && est.cargado === L.meta.id) est.i = d.i;
@@ -1028,7 +1043,19 @@ function hojaVoz() {
     const idi = idiomaLibro();
     const opciones = IDIOMAS_DETECTABLES.slice();
     if (!opciones.includes(idi)) opciones.push(idi);
-    let h = segmento([['f', 'Mujer'], ['m', 'Hombre']], A.genero, 'genero');
+    const chipsIdioma = '<div class="etq">Idioma del libro</div><div class="chips-lin">' + opciones.map(k => '<button data-a="idioma" data-v="' + k + '" aria-pressed="' + (k === idi) + '">' + nombreIdioma(k) + '</button>').join('') + '</div>';
+    const motorSeg = ia.disponible ? segmento([['ia', 'Voz de IA'], ['iphone', 'Voces del iPhone']], A.motor, 'motor') : '';
+    if (ia.disponible && A.motor === 'ia') {
+      if (!ia.instalado) return motorSeg + tarjetaIA();
+      const ids = A.genero === 'm' ? [5, 6, 7, 8, 9] : [0, 1, 2, 3, 4], sel = vozIAActual();
+      return motorSeg + segmento([['f', 'Mujer'], ['m', 'Hombre']], A.genero, 'genero') +
+        '<div class="lista">' + ids.map(sid => '<div class="fila' + (sid === sel ? ' sel' : '') + '" role="button" data-a="ia-elegir" data-v="' + sid + '">' +
+          '<button class="escuchar" data-a="ia-oir" data-v="' + sid + '" aria-label="Escuchar">' + ico('bocina') + '</button>' +
+          '<div class="txt"><b>' + NOMBRES_IA[sid] + '</b><span>Voz de IA · sin internet</span></div>' +
+          '<span class="insignia q3">IA</span><svg class="ico marca" viewBox="0 0 24 24">' + IC.check + '</svg></div>').join('') + '</div>' +
+        chipsIdioma + '<p class="nota">Las palabras o frases en inglés, francés u otro idioma las dice <b>esta misma voz</b> con el acento de ese idioma (se ven subrayadas).</p>';
+    }
+    let h = motorSeg + segmento([['f', 'Mujer'], ['m', 'Hombre']], A.genero, 'genero');
     h += '<div class="etq">Idioma del libro</div><div class="chips-lin">' + opciones.map(k => '<button data-a="idioma" data-v="' + k + '" aria-pressed="' + (k === idi) + '">' + nombreIdioma(k) + '</button>').join('') + '</div>';
     h += listaVoces(idi);
     // Otros idiomas
@@ -1054,10 +1081,23 @@ function hojaVoz() {
     : (v.idioma || '').startsWith('fr') ? 'Bonjour, je suis ' + v.nombre + '. Voici comment sonnera votre livre.'
     : (v.idioma || '').startsWith('pt') ? 'Olá, eu sou ' + v.nombre + '. Assim vai soar o seu livro.' : 'Hola, soy ' + v.nombre + '. Así sonaría tu libro.';
   const aplicar = () => { if (est.cargado === L.meta.id) Voz.config(configVoz()); pintarChips(); };
-  hoja({
+  const muestraIA = 'Hola, soy tu voz para leer. Así sonaría tu libro, y también puedo decir c\'est la vie.';
+  const hv = hoja({
     titulo: 'Voz', cuerpo: pintar(),
     alAccion: async (a, el, h) => {
-      if (a === 'genero') { moverSegmento(el); A.genero = el.dataset.v; guardarAj(); aplicar(); setTimeout(() => h.poner(pintar()), 260); }
+      if (a === 'genero') {
+        moverSegmento(el); A.genero = el.dataset.v;
+        if (A.vozIA != null && (A.vozIA < 5) !== (A.genero === 'f')) A.vozIA = A.genero === 'f' ? 0 : 5;
+        guardarAj(); aplicar(); setTimeout(() => h.poner(pintar()), 260);
+      }
+      else if (a === 'motor') { moverSegmento(el); A.motor = el.dataset.v; guardarAj(); aplicar(); setTimeout(() => h.poner(pintar()), 260); }
+      else if (a === 'ia-bajar') { ia.descargando = true; Voz.iaDescargar(); h.poner(pintar()); }
+      else if (a === 'ia-oir') { Voz.iaProbar({ voz: +el.dataset.v, texto: muestraIA, idioma: idiomaLibro(), vel: A.vel }); }
+      else if (a === 'ia-elegir') {
+        A.vozIA = +el.dataset.v; guardarAj(); aplicar(); vibrar();
+        h.el.querySelectorAll('.fila[data-a=ia-elegir]').forEach(f => f.classList.toggle('sel', f === el));
+        if (!est.sonando) Voz.iaProbar({ voz: A.vozIA, texto: muestraIA, idioma: idiomaLibro(), vel: A.vel });
+      }
       else if (a === 'modo') { modo = el.dataset.v; h.poner(pintar()); h.cuerpo.scrollTop = 0; }
       else if (a === 'idioma') {
         L.meta.idioma = el.dataset.v; DB.guardarLibro(L.meta).catch(() => {});
@@ -1083,8 +1123,26 @@ function hojaVoz() {
       }
     }
   });
+  hv.el.addEventListener('refrescar', () => hv.poner(pintar()));
   // Por si el usuario bajó voces nuevas en Ajustes del iPhone
   Voz.voces().then(v => { if (v && v.length) voces = v; }).catch(() => {});
+}
+
+function tarjetaIA() {
+  const pct = Math.round(ia.hecho / Math.max(1, ia.total) * 100);
+  return '<div class="tarjeta-ia" data-ia-refrescar><div class="ondas-ia"><i></i><i></i><i></i><i></i><i></i></div>' +
+    '<b>Voces de IA que suenan como persona</b><p>10 voces (5 de mujer y 5 de hombre). Funcionan <b>sin internet</b> y la misma voz dice bien lo que esté en inglés o francés.</p>' +
+    (ia.descargando
+      ? '<div class="barra" style="height:6px"><i data-ia-barra style="width:' + pct + '%"></i></div><p class="nota" data-ia-texto style="text-align:center">' + Math.round(ia.hecho / 1048576) + ' de ' + Math.round((ia.total || 145e6) / 1048576) + ' MB</p><p class="nota" style="text-align:center">Puedes seguir usando la app mientras baja.</p>'
+      : '<button class="boton" data-a="ia-bajar" style="width:100%;justify-content:center">Descargar voces (145 MB)</button><p class="nota" style="text-align:center">Se bajan una sola vez. Mejor con Wi-Fi.</p>') + '</div>';
+}
+
+function hojaPresentarIA() {
+  A.avisoIA = true; guardarAj();
+  const h = hoja({ titulo: 'Voces nuevas', cuerpo: tarjetaIA() + '<button class="boton sec" data-a="cerrar" style="width:100%;justify-content:center;margin-top:8px">Ahora no</button>', alAccion: (a, el, hh) => {
+    if (a === 'ia-bajar') { ia.descargando = true; Voz.iaDescargar(); hh.poner(tarjetaIA() + '<button class="boton sec" data-a="cerrar" style="width:100%;justify-content:center;margin-top:8px">Listo</button>'); }
+  } });
+  h.el.addEventListener('refrescar', () => { if (ia.instalado) { h.cerrar(); toast('¡Listas las voces de IA! Escoge la tuya en «Voz».'); } });
 }
 
 // Velocidad
@@ -1290,7 +1348,8 @@ async function hojaAjustes() {
         '<p class="nota"><b>Colecciones del Kindle:</b> con el plugin «Mi Lector» para KOReader, en el Kindle tocas <b>herramientas › Mi Lector › Sincronizar ahora</b> y aquí aparecen tus colecciones en Biblioteca, con sus libros listos para bajar. Ese mismo botón también baja al Kindle los libros nuevos del iPhone.</p>' : '');
     return h;
   };
-  const cuerpo = () => '<div class="etq">Voz que prefieres</div>' + segmento([['f', 'Mujer'], ['m', 'Hombre']], A.genero, 'genero') +
+  const cuerpo = () => (ia.disponible ? '<div class="etq">Voces de IA</div>' + (ia.instalado ? '<p class="nota" style="margin-top:0">Instaladas · ' + (A.motor === 'ia' ? 'en uso: <b>' + NOMBRES_IA[vozIAActual()] + '</b>' : 'ahora usas las voces del iPhone') + '. Cámbiala desde el botón Voz del reproductor.</p>' : tarjetaIA()) : '') +
+    '<div class="etq">Voz que prefieres</div>' + segmento([['f', 'Mujer'], ['m', 'Hombre']], A.genero, 'genero') +
     '<p class="nota">En español tienes ' + nv('f') + ' voces de mujer y ' + nv('m') + ' de hombre. Puedes cambiar la voz de cada libro desde el reproductor.</p>' +
     kindle() +
     '<p class="nota" style="margin-top:22px"><b>Funciona sin internet.</b> Los libros se guardan en tu iPhone' + (mb ? ' (ocupan ' + mb + ')' : '') + ' y la voz es la del propio iPhone. Solo la sincronización con el Kindle usa internet.</p>' +

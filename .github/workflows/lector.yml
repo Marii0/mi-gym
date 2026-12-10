@@ -38,6 +38,26 @@ jobs:
       - name: Instalar Capacitor
         run: npm install --no-audit --no-fund
 
+      - name: Bajar sherpa-onnx y onnxruntime (voz de IA)
+        run: |
+          mkdir -p native/vendor && cd native/vendor
+          curl -fsSL -o s.zip https://github.com/k2-fsa/sherpa-onnx/releases/download/xcframework/sherpa-onnx-v2.0.4-ios-static.xcframework.zip
+          curl -fsSL -o o.zip https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.28.2/onnxruntime-ios-static-xcframework-1.28.2.xcframework.zip
+          unzip -q -o s.zip && unzip -q -o o.zip && rm -f s.zip o.zip
+          ls
+
+      - name: Publicar los archivos de la voz de IA (solo la primera vez)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view voces-supertonic3 >/dev/null 2>&1; then echo "Ya están publicados"; exit 0; fi
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o st.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2
+          tar xjf st.tar.bz2 && cd sherpa-onnx-supertonic-3-tts-int8-2026-05-11
+          gh release create voces-supertonic3 --repo "$GITHUB_REPOSITORY" --title "Voces de IA para Mi Lector (Supertonic 3)" \
+            --notes "Archivos de la voz Supertonic 3 (int8, sherpa-onnx). Mi Lector los baja una sola vez." \
+            duration_predictor.int8.onnx text_encoder.int8.onnx vector_estimator.int8.onnx vocoder.int8.onnx tts.json unicode_indexer.bin voice.bin LICENSE
+
       - name: Generar el proyecto de iOS
         run: npm run ios
 

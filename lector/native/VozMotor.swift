@@ -36,6 +36,20 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
     private var desfase = 0
     private var vel: Float = 1
     private var tono: Float = 1
+    // Voz de IA (Supertonic): genera el audio de cada oración y lo toca con AVAudioEngine
+    private(set) var motor = "iphone"
+    private var vozIA = 0
+    private var idiomaBase = "es"
+    private var partesIA: [Int: [(o: Int, n: Int, l: String)]] = [:]
+    private let motorAudio = AVAudioEngine()
+    private let nodo = AVAudioPlayerNode()
+    private let nodoMuestra = AVAudioPlayerNode()
+    private var audioListo = false
+    private var enIA = false
+    private var tokenIA = 0
+    private var siguienteIA = 0
+    private var pendientesIA = 0
+    private var pausadoIA = false
     private var reloj: Timer?
     private(set) var finTemporizador: Date?
     private(set) var pararEn: Int?
@@ -48,6 +62,7 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(interrupcion(_:)), name: AVAudioSession.interruptionNotification, object: nil)
         nc.addObserver(self, selector: #selector(cambioRuta(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
+        nc.addObserver(self, selector: #selector(cambioMotorAudio(_:)), name: .AVAudioEngineConfigurationChange, object: motorAudio)
     }
 
     // MARK: - Voces
@@ -77,8 +92,12 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
     // MARK: - Libro
 
     func cargar(libro: String, oraciones: [String], titulo: String, autor: String, portada: String, capitulos: [(String, Int)],
-                partes: [Int: [(o: Int, n: Int, l: String)]], dichos: [Int: String]) {
+                partes: [Int: [(o: Int, n: Int, l: String)]], dichos: [Int: String],
+                partesIA: [Int: [(o: Int, n: Int, l: String)]], idioma: String) {
         detenerHabla()
+        detenerIA()
+        self.partesIA = partesIA
+        self.idiomaBase = idioma
         sonando = false
         actual = nil
         self.libro = libro
@@ -101,7 +120,10 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
         actualizarPantallaBloqueo()
     }
 
-    func config(voz id: String?, vel: Float?, tono: Float?, otras ids: [String: String]?) {
+    func config(voz id: String?, vel: Float?, tono: Float?, otras ids: [String: String]?, motor m: String?, vozIA v: Int?, idioma: String?) {
+        if let m = m { motor = m }
+        if let v = v { vozIA = v }
+        if let l = idioma { idiomaBase = l }
         if let id = id { voz = id.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: id) }
         if let ids = ids {
             var r: [String: AVSpeechSynthesisVoice] = [:]
@@ -110,8 +132,14 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
         }
         if let v = vel { self.vel = max(0.4, min(v, 3.5)) }
         if let t = tono { self.tono = max(0.5, min(t, 2.0)) }
-        if sonando { hablarActual() } else { actual = nil; detenerHabla() }
+        if sonando { arrancar() } else { actual = nil; detenerHabla(); detenerIA() }
         actualizarPantallaBloqueo()
+    }
+
+    /// Empieza a leer en la oración i con el motor que toca (IA si está escogida y bajada).
+    private func arrancar() {
+        enIA = motor == "ia" && VozIA.instalado()
+        if enIA { detenerHabla(); actual = nil; iniciarIA() } else { detenerIA(); hablarActual() }
     }
 
     // MARK: - Reproducción
@@ -122,14 +150,15 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
         activarAudio()
         configurarComandos()
         sonando = true
-        hablarActual()
+        arrancar()
         avisarEstado()
     }
 
     func pausar() {
         guard sonando else { return }
         sonando = false
-        if sint.isSpeaking { sint.pauseSpeaking(at: .word) }
+        if enIA { nodo.pause(); pausadoIA = true }
+        else if sint.isSpeaking { sint.pauseSpeaking(at: .word) }
         guardar(forzar: true)
         avisarEstado()
         actualizarPantallaBloqueo()
@@ -137,7 +166,17 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
 
     func continuar() {
         guard !oraciones.isEmpty else { return }
-        if sint.isPaused, actual != nil {
+        if enIA && pausadoIA {
+            activarAudio()
+            configurarComandos()
+            prepararAudio()
+            sonando = true
+            pausadoIA = false
+            nodo.play()
+            alimentar(tokenIA)
+            avisarEstado()
+            actualizarPantallaBloqueo()
+        } else if !enIA, sint.isPaused, actual != nil {
             activarAudio()
             configurarComandos()
             sonando = true
@@ -152,6 +191,7 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
     func detener() {
         sonando = false
         detenerHabla()
+        detenerIA()
         actual = nil
         guardar(forzar: true)
         avisarEstado()
@@ -161,9 +201,10 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
         guard !oraciones.isEmpty else { return }
         i = limitar(destino)
         guardar(forzar: true)
-        if sonando { hablarActual() } else {
+        if sonando { arrancar() } else {
             actual = nil
             detenerHabla()
+            detenerIA()
             aviso?("oracion", ["i": i])
             actualizarPantallaBloqueo()
         }
@@ -192,6 +233,130 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
         u.voice = AVSpeechSynthesisVoice(identifier: id)
         u.rate = VozMotor.tasa(v)
         muestra.speak(u)
+    }
+
+    func probarIA(voz: Int, texto: String, idioma: String, vel v: Float) {
+        activarAudio()
+        VozIA.shared.cola.async { [weak self] in
+            guard let b = VozIA.shared.buffer(pedazos: [(texto: texto, idioma: idioma)], voz: voz, vel: v) else { return }
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                s.prepararAudio()
+                s.nodoMuestra.stop()
+                s.nodoMuestra.scheduleBuffer(b, completionHandler: nil)
+                s.nodoMuestra.play()
+            }
+        }
+    }
+
+    // MARK: - Voz de IA
+
+    private func prepararAudio() {
+        if !audioListo {
+            motorAudio.attach(nodo)
+            motorAudio.attach(nodoMuestra)
+            let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: VozIA.shared.frecuencia, channels: 1, interleaved: false)
+            motorAudio.connect(nodo, to: motorAudio.mainMixerNode, format: fmt)
+            motorAudio.connect(nodoMuestra, to: motorAudio.mainMixerNode, format: fmt)
+            audioListo = true
+        }
+        if !motorAudio.isRunning {
+            motorAudio.prepare()
+            try? motorAudio.start()
+        }
+    }
+
+    private func detenerIA() {
+        tokenIA += 1
+        pausadoIA = false
+        pendientesIA = 0
+        if audioListo { nodo.stop() }
+    }
+
+    private func iniciarIA() {
+        detenerIA()
+        prepararAudio()
+        siguienteIA = i
+        nodo.play()
+        aviso?("oracion", ["i": i])
+        actualizarPantallaBloqueo()
+        alimentar(tokenIA)
+    }
+
+    /// Pedazos de la oración k con su idioma: la misma voz dice cada uno en su idioma.
+    private func pedazosIA(_ k: Int) -> [(texto: String, idioma: String)] {
+        let texto = oraciones[k]
+        let t = texto as NSString
+        guard let ps = partesIA[k], !ps.isEmpty else { return [(texto: texto, idioma: idiomaBase)] }
+        var r: [(texto: String, idioma: String)] = []
+        var pos = 0
+        func agregar(_ a: Int, _ b: Int, _ l: String) {
+            guard b > a else { return }
+            let pedazo = t.substring(with: NSRange(location: a, length: b - a))
+            if pedazo.rangeOfCharacter(from: .alphanumerics) != nil { r.append((texto: pedazo, idioma: l)) }
+        }
+        for p in ps.sorted(by: { $0.o < $1.o }) {
+            let a = max(p.o, pos), b = min(p.o + p.n, t.length)
+            if a >= b { continue }
+            agregar(pos, a, idiomaBase)
+            agregar(a, b, p.l)
+            pos = b
+        }
+        agregar(pos, t.length, idiomaBase)
+        return r.isEmpty ? [(texto: texto, idioma: idiomaBase)] : r
+    }
+
+    /// Mantiene hasta 2 oraciones listas por delante para que no haya silencios.
+    private func alimentar(_ t: Int) {
+        guard t == tokenIA, sonando, pendientesIA < 2, siguienteIA < oraciones.count else { return }
+        let k = siguienteIA
+        siguienteIA += 1
+        pendientesIA += 1
+        let pedazos = pedazosIA(k), voz = vozIA, v = vel
+        VozIA.shared.cola.async { [weak self] in
+            let b = VozIA.shared.buffer(pedazos: pedazos, voz: voz, vel: v)
+            DispatchQueue.main.async {
+                guard let s = self, t == s.tokenIA else { return }
+                if let b = b {
+                    s.nodo.scheduleBuffer(b, completionCallbackType: .dataPlayedBack) { _ in
+                        DispatchQueue.main.async { self?.terminoIA(k, t) }
+                    }
+                    if s.sonando && !s.pausadoIA && !s.nodo.isPlaying { s.nodo.play() }
+                } else {
+                    s.terminoIA(k, t)
+                }
+                s.alimentar(t)
+            }
+        }
+    }
+
+    private func terminoIA(_ k: Int, _ t: Int) {
+        guard t == tokenIA else { return }
+        pendientesIA = max(0, pendientesIA - 1)
+        if let p = pararEn, k >= p {
+            pararEn = nil
+            i = limitar(k + 1)
+            detenerIA()
+            sonando = false
+            guardar(forzar: true)
+            avisarEstado()
+            aviso?("oracion", ["i": i])
+            aviso?("temporizador", ["fin": 0])
+            actualizarPantallaBloqueo()
+            return
+        }
+        i = k + 1
+        guardar(forzar: false)
+        if i >= oraciones.count { detenerIA(); terminar(); return }
+        aviso?("oracion", ["i": i])
+        actualizarPantallaBloqueo()
+        alimentar(t)
+    }
+
+    @objc private func cambioMotorAudio(_ n: Notification) {
+        DispatchQueue.main.async {
+            if self.enIA && self.sonando { self.iniciarIA() }
+        }
     }
 
     // MARK: - Interno

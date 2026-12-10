@@ -306,3 +306,13 @@ svg { display: block; }
 .orden { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--tenue); margin: -4px 2px 14px; flex-wrap: wrap; }
 .orden button { padding: 5px 10px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--tenue); transition: background .25s, color .25s; }
 .orden button[aria-pressed="true"] { background: var(--acento-s); color: var(--acento); }
+
+/* Voces de IA */
+.tarjeta-ia { text-align: center; padding: 18px 16px 8px; border-radius: 22px; margin: 4px 0 14px; background: linear-gradient(160deg, rgba(234,167,92,.16), rgba(234,167,92,.04)); border: 1px solid rgba(234,167,92,.25); }
+.tarjeta-ia b { display: block; font-size: 17px; margin: 10px 0 6px; }
+.tarjeta-ia p { color: var(--tenue); font-size: 14px; line-height: 1.5; margin: 0 0 14px; }
+.tarjeta-ia p b { display: inline; font-size: inherit; margin: 0; color: var(--texto); }
+.ondas-ia { display: flex; gap: 5px; justify-content: center; align-items: center; height: 34px; }
+.ondas-ia i { width: 5px; border-radius: 3px; background: var(--acento); animation: onda-ia 1.1s ease-in-out infinite; }
+.ondas-ia i:nth-child(2) { animation-delay: .15s; } .ondas-ia i:nth-child(3) { animation-delay: .3s; } .ondas-ia i:nth-child(4) { animation-delay: .45s; } .ondas-ia i:nth-child(5) { animation-delay: .6s; }
+@keyframes onda-ia { 0%, 100% { height: 8px; opacity: .6; } 50% { height: 32px; opacity: 1; } }

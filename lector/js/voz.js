@@ -21,7 +21,7 @@ function nativo() {
 
 // ---------- Motor nativo ----------
 function motorNativo(P) {
-  ['oracion', 'palabra', 'estado', 'temporizador'].forEach(ev => P.addListener(ev, d => emitir(ev, d)));
+  ['oracion', 'palabra', 'estado', 'temporizador', 'ia'].forEach(ev => P.addListener(ev, d => emitir(ev, d)));
   return {
     nativa: true,
     voces: async () => ((await P.voces()).voces || []).map(v => ({ ...v, genero: adivinarGenero(v) })),
@@ -35,7 +35,10 @@ function motorNativo(P) {
     estado: () => P.estado(),
     posicion: libro => P.posicion({ libro }),
     probar: d => P.probar(d),
-    detener: () => P.detener()
+    detener: () => P.detener(),
+    iaEstado: () => P.iaEstado(),
+    iaDescargar: () => P.iaDescargar(),
+    iaProbar: d => P.iaProbar(d)
   };
 }
 
@@ -114,7 +117,10 @@ function motorWeb() {
       const v = vozDe(d.voz); if (!ss || !v) return;
       ss.cancel(); const u = new SpeechSynthesisUtterance(d.texto); u.voice = v; u.lang = v.lang; u.rate = d.vel || 1; ss.speak(u);
     },
-    detener: async () => pausar()
+    detener: async () => pausar(),
+    iaEstado: async () => { const pr = localStorage.getItem('milector.prueba-ia'); return { instalado: pr === 'lista', disponible: !!pr, total: 145e6 }; },
+    iaDescargar: async () => {},
+    iaProbar: async () => {}
   };
 }
 
