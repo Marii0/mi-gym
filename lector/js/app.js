@@ -5,7 +5,7 @@ import { dividir, detectar, cargarDiccionarios, IDIOMAS_DETECTABLES, cargarPronu
 import { Voz } from './voz.js';
 import { Sync, SERVIDOR_KOREADER } from './kosync.js';
 
-const VERSION = '1.7.4';
+const VERSION = '1.7.5';
 const LPS = 14.5;          // letras por segundo a velocidad 1× (para estimar tiempos)
 const BL = 40;             // párrafos por bloque al pintar el texto
 
@@ -311,6 +311,18 @@ function todasColecciones() {
   });
   return r;
 }
+// Lo que el Kindle dice de un archivo (estado y % leído): primero el historial, luego las colecciones.
+function datoKindle(archivo) {
+  if (!kindle || !archivo) return null;
+  return (kindle.recientes || []).find(x => x.archivo === archivo) || (kindle.colecciones || []).flatMap(c => c.libros || []).find(x => x.archivo === archivo) || null;
+}
+// Oración que queda en ese porcentaje del libro
+function indicePorPorcentaje(ors, pct) {
+  const total = ors.reduce((s, o) => s + o.t.length, 0), meta = total * Math.min(Math.max(pct, 0), 1);
+  let c = 0;
+  for (let k = 0; k < ors.length; k++) { c += ors[k].t.length; if (c >= meta) return k; }
+  return Math.max(0, ors.length - 1);
+}
 // Lo que estás leyendo en el Kindle (del historial de KOReader)
 function leyendoEnKindle() { return (todasColecciones().find(c => c.id === 'kl') || { items: [] }).items; }
 const nLibros = n => n + (n === 1 ? ' libro' : ' libros');
@@ -491,9 +503,9 @@ async function bajarDelKindle(archivo, el) {
   if (el) el.classList.add('bajando');
   try {
     const bytes = await Sync.bajarLibro(archivo, 'kindle');
-    const m = await importarUno(new File([bytes], archivo), { nube: true, kindle: true });
+    const dato = datoKindle(archivo);
+    const m = await importarUno(new File([bytes], archivo), { nube: true, kindle: true, porcentaje: dato && dato.estado !== 'complete' ? +dato.porcentaje || 0 : 0 });
     if (m) {
-      const dato = ((kindle && kindle.colecciones) || []).flatMap(c => c.libros || []).find(x => x.archivo === archivo);
       if (dato && dato.estado === 'complete') { m.terminado = true; await DB.guardarLibro(m); }
       pintarBiblio(); abrirLector(m.id);
     }
@@ -570,6 +582,12 @@ async function importarUno(f, op = {}) {
     const meta = { id, titulo: r.titulo, autor: r.autor || '', tipo: r.tipo, idioma: r.idioma, portada: r.portada || '', creado: Date.now(), abierto: 0,
       total, nOr: ors.length, paginas: r.paginas || 0, pos: { i: 0, t: 0, c: 0 }, pct: 0, nuevo: true,
       md5: r.md5, md5Nombre: r.md5Nombre, archivo: r.archivo, subido: !!op.nube, deKindle: !!op.kindle };
+    // Si viene del Kindle, empieza donde vas allá (por porcentaje) en lugar de en 0 %.
+    if (op.porcentaje > 0 && op.porcentaje < 1) {
+      const i = indicePorPorcentaje(ors, op.porcentaje);
+      let c = 0; for (let k = 0; k < i; k++) c += ors[k].t.length;
+      meta.pos = { i, t: 0, c }; meta.pct = op.porcentaje;
+    }
     await DB.guardarNuevo(meta, { id, parrafos: r.parrafos, capitulos: r.capitulos }, bytes.buffer);
     libros.push(meta);
     h.cerrar();
@@ -775,8 +793,16 @@ async function revisarKindle(manual) {
   let r;
   try { r = await Sync.bajar(L.meta); } catch (e) { if (manual) toast(e.message === 'clave' ? 'Tu usuario o contraseña de KOReader no funcionan' : 'No hay conexión con el servidor'); return; }
   if (!L || L.meta.id !== libro) return;
-  if (!r || r.mio) { if (manual) { await subirAvance(true); toast('Listo: tu avance quedó guardado para el Kindle'); } return; }
-  const i = indiceDeKO(r);
+  if (!r || r.mio) {
+    // KOReader no ha mandado su avance de este libro (pasa si lo empezaste antes de activar la sincronización):
+    // se usa el % que el plugin del Kindle reporta en su historial o colecciones.
+    const d = datoKindle(L.meta.archivo), local = est.i / Math.max(1, L.ors.length - 1);
+    const fechaK = ((kindle && kindle.fecha) || 0) * 1000;
+    if (d && d.porcentaje > 0 && d.estado !== 'complete' && Math.abs(d.porcentaje - local) > 0.02 && (manual || fechaK > ((L.meta.pos && L.meta.pos.t) || 0))) {
+      r = { porcentaje: d.porcentaje, device: 'Kindle', timestamp: fechaK / 1000 };
+    } else { if (manual) { await subirAvance(true); toast('Listo: tu avance quedó guardado para el Kindle'); } return; }
+  }
+  const i = r.porcentaje != null ? indicePorPorcentaje(L.ors, r.porcentaje) : indiceDeKO(r);
   if (Math.abs(i - est.i) <= 2) { if (manual) toast('Ya van parejos con el Kindle'); return; }
   if (!manual && (r.timestamp || 0) * 1000 < ((L.meta.pos && L.meta.pos.t) || 0)) { subirAvance(true); return; }
   const n = Math.max(1, L.ors.length - 1);
