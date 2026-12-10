@@ -42,6 +42,14 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "1.7.3",
+          "date": "2026-12-09",
+          "localizedDescription": "Arreglo: las colecciones vacías del Kindle (Favoritos, To Be Read) trababan la app en el logo y la sincronización.",
+          "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/lector/MiLector.ipa",
+          "size": 13629882,
+          "minOSVersion": "14.0"
+        },
+        {
           "version": "1.7.2",
           "date": "2026-12-09",
           "localizedDescription": "Arreglo: la app se podía quedar atorada en el logo al abrirla después de actualizar.",
