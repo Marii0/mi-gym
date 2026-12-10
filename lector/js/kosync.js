@@ -82,17 +82,18 @@ export const Sync = {
   },
 
   // ---------- Biblioteca en tu servidor (carpeta /libros/, la misma que ve KOReader por WebDAV) ----------
-  urlLibro(nombre) { return this.cfg.servidor.replace(/\/+$/, '') + '/libros/' + (nombre ? encodeURIComponent(nombre) : ''); },
+  urlLibro(nombre, carpeta) { return this.cfg.servidor.replace(/\/+$/, '') + '/libros/' + (carpeta ? carpeta.split('/').map(encodeURIComponent).join('/') + '/' : '') + (nombre ? encodeURIComponent(nombre) : ''); },
   cabeceras(extra) { return Object.assign({ 'x-auth-user': this.cfg.usuario, 'x-auth-key': this.cfg.clave }, extra || {}); },
   nativo() { const C = window.Capacitor; return C && C.isNativePlatform && C.isNativePlatform() && C.Plugins && C.Plugins.CapacitorHttp; },
 
-  async listarLibros() {
-    const url = this.urlLibro(''), headers = this.cabeceras({ Depth: '1', 'Content-Type': 'application/xml' });
+  async listarLibros(carpeta) {
+    const url = this.urlLibro('', carpeta), headers = this.cabeceras({ Depth: '1', 'Content-Type': 'application/xml' });
     const H = this.nativo();
     let status, texto;
     if (H) { const r = await H.request({ url, method: 'PROPFIND', headers, responseType: 'text', connectTimeout: 15000, readTimeout: 30000 }); status = r.status; texto = typeof r.data === 'string' ? r.data : ''; }
     else { const r = await fetch(url, { method: 'PROPFIND', headers }); status = r.status; texto = await r.text(); }
     if (status === 401) throw new Error('clave');
+    if (status === 404 && carpeta) return [];
     if (status !== 207) throw new Error('servidor');
     const d = new DOMParser().parseFromString(texto, 'application/xml');
     const lista = [];
@@ -119,8 +120,19 @@ export const Sync = {
     if (status < 200 || status > 299) throw new Error('servidor');
   },
 
-  async bajarLibro(nombre) {
-    const url = this.urlLibro(nombre), H = this.nativo();
+  async leerJSON(ruta) {
+    const url = this.cfg.servidor.replace(/\/+$/, '') + '/libros/' + ruta, H = this.nativo();
+    if (H) {
+      const r = await H.request({ url, method: 'GET', headers: this.cabeceras(), responseType: 'text', connectTimeout: 15000, readTimeout: 30000 });
+      if (r.status !== 200) return null;
+      return typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
+    }
+    const r = await fetch(url, { headers: this.cabeceras() });
+    return r.status === 200 ? r.json() : null;
+  },
+
+  async bajarLibro(nombre, carpeta) {
+    const url = this.urlLibro(nombre, carpeta), H = this.nativo();
     if (H) {
       const r = await H.request({ url, method: 'GET', headers: this.cabeceras(), responseType: 'arraybuffer', connectTimeout: 15000, readTimeout: 120000 });
       if (r.status !== 200) throw new Error('servidor');

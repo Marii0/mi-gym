@@ -9,6 +9,7 @@ on:
       - '.github/workflows/lector.yml'
       - 'lector/**'
       - '!lector/servidor/**'
+      - '!lector/kindle/**'
       - '!lector/LEEME.md'
   workflow_dispatch:
 

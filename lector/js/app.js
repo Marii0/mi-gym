@@ -5,7 +5,7 @@ import { dividir, detectar, cargarDiccionarios, IDIOMAS_DETECTABLES, cargarPronu
 import { Voz } from './voz.js';
 import { Sync, SERVIDOR_KOREADER } from './kosync.js';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const LPS = 14.5;          // letras por segundo a velocidad 1× (para estimar tiempos)
 const BL = 40;             // párrafos por bloque al pintar el texto
 
@@ -31,7 +31,11 @@ const IC = {
   bocina: '<path d="M5 9.5v5h3.5L13 18V6L8.5 9.5H5z"/><path d="M16.5 9a4 4 0 0 1 0 6"/>',
   libro: '<path d="M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5z"/><path d="M12 6.5v13"/>',
   inicio: '<path d="M6 5v14M18 6l-8 6 8 6V6z"/>',
-  hoja: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>'
+  hoja: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',
+  inicioCasa: '<path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/>',
+  estante: '<path d="M5 4v16M9 4v16M14 5l4 15"/><path d="M3 20h18"/>',
+  editar: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/>',
+  coleccion: '<rect x="4" y="7" width="16" height="13" rx="2"/><path d="M7 4h10M9 2h6"/>'
 };
 const LLENOS = new Set(['play', 'pausa', 'puntos']);
 const ico = (n, cls = '') => '<svg class="ico ' + (LLENOS.has(n) ? 'lleno ' : '') + cls + '" viewBox="0 0 24 24" aria-hidden="true">' + IC[n] + '</svg>';
@@ -186,6 +190,124 @@ async function iniciar() {
 }
 
 // ---------- Biblioteca ----------
+// ---------- Colecciones ----------
+// Propias (se guardan en el iPhone) y las del Kindle (KOReader las manda a tu servidor con el plugin de Mi Lector).
+const LLAVE_COL = 'milector.colecciones', LLAVE_KINDLE = 'milector.kindle', LLAVE_NUBE_K = 'milector.nubeKindle';
+const leerJSON = (k, def) => { try { return JSON.parse(localStorage.getItem(k)) || def; } catch (e) { return def; } };
+const guardarJSON = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* lleno */ } };
+let colecciones = leerJSON(LLAVE_COL, []);           // [{ id, nombre, libros: [idLibro], creado }]
+let kindle = leerJSON(LLAVE_KINDLE, null);           // { fecha, colecciones: [{ nombre, libros: [{ archivo, estado, porcentaje }] }] }
+let nubeKindle = leerJSON(LLAVE_NUBE_K, []);         // archivos que el Kindle subió: [{ nombre, tam }]
+const guardarColecciones = () => guardarJSON(LLAVE_COL, colecciones);
+const nombreColeccion = n => n === 'favorites' ? 'Favoritos' : n;
+const libroPorArchivo = a => libros.find(b => b.archivo === a);
+
+function todasColecciones() {
+  const r = colecciones.map(c => ({ id: c.id, nombre: c.nombre, origen: 'propia', items: c.libros.map(id => libros.find(b => b.id === id)).filter(Boolean).map(b => ({ libro: b })) }));
+  ((kindle && kindle.colecciones) || []).forEach((c, k) => {
+    const items = (c.libros || []).map(x => ({ libro: libroPorArchivo(x.archivo), archivo: x.archivo, estado: x.estado, porcentaje: x.porcentaje, enNube: nubeKindle.some(n => n.nombre === x.archivo) }));
+    r.push({ id: 'k' + k, nombre: nombreColeccion(c.nombre), origen: 'kindle', items });
+  });
+  return r;
+}
+const nLibros = n => n + (n === 1 ? ' libro' : ' libros');
+const terminado = b => !!(b && (b.terminado || (b.pct || 0) >= 0.99));
+
+// ---------- Inicio y Biblioteca ----------
+let pestana = 'inicio';
+const estante = { modo: 'colecciones', abierta: null, filtro: 'todos', orden: 'recientes' };
+let suprimirClic = false;
+
+function tarjetaLibro(b, k, extra) {
+  const pct = Math.round((b.pct || 0) * 100);
+  const sub = terminado(b) ? 'Terminado' : b.nuevo ? (b.tipo || '').toUpperCase() : pct + ' %';
+  return '<div class="libro" role="button" tabindex="0" data-a="abrir" data-id="' + b.id + '" style="animation-delay:' + Math.min(k * 40, 400) + 'ms">' + portadaHtml(b) +
+    (b.nuevo ? '<span class="nuevo">NUEVO</span>' : '') + (terminado(b) ? '<span class="leido">' + ico('check') + '</span>' : '') +
+    '<button class="mas" data-a="menu-libro" data-id="' + b.id + '" aria-label="Opciones">' + ico('puntos') + '</button>' +
+    '<div class="barra"><i style="width:' + (terminado(b) ? 100 : pct) + '%"></i></div><b>' + esc(b.titulo) + '</b><span class="sub">' + esc(b.autor ? b.autor + ' · ' : '') + (extra || sub) + '</span></div>';
+}
+function tarjetaNube(it, k) {
+  const fake = { titulo: it.archivo.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' '), autor: '' };
+  const est2 = it.estado === 'complete' ? 'Terminado en el Kindle' : it.porcentaje ? Math.round(it.porcentaje * 100) + ' % en el Kindle' : 'En tu Kindle';
+  return '<div class="libro nube" role="button" tabindex="0" data-a="' + (it.enNube ? 'bajar-kindle' : 'no-subido') + '" data-archivo="' + esc(it.archivo) + '" style="animation-delay:' + Math.min(k * 40, 400) + 'ms">' + portadaHtml(fake) +
+    '<span class="bajar">' + ico(it.enNube ? 'abajo' : 'libro') + '</span><b>' + esc(fake.titulo) + '</b><span class="sub">' + est2 + '</span></div>';
+}
+function portadaColeccion(c) {
+  const conPortada = c.items.map(x => x.libro).filter(Boolean).slice(0, 3);
+  let h = '<div class="pila">';
+  for (let k = 2; k >= 0; k--) {
+    const b = conPortada[k];
+    h += '<div class="hoja-pila p' + k + '">' + (b ? portadaHtml(b) : '<div class="portada gen" style="background:linear-gradient(160deg,hsl(' + ((hue(c.nombre) + k * 25) % 360) + ' 35% 32%),hsl(' + ((hue(c.nombre) + 40) % 360) + ' 40% 16%))"></div>') + '</div>';
+  }
+  return h + '</div>';
+}
+
+function htmlInicio() {
+  const orden = [...libros].sort((a, b) => (b.abierto || 0) - (a.abierto || 0) || b.creado - a.creado);
+  const ultimo = orden.find(b => b.abierto && !terminado(b));
+  let h = '<h1 class="titulo-grande">Inicio</h1>';
+  if (!libros.length) {
+    return h + '<div class="vacio"><svg class="dibujo" viewBox="0 0 160 120" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--acento)">' +
+      '<path d="M80 34c-14-10-34-12-52-8v62c18-4 38-2 52 8 14-10 34-12 52-8V26c-18-4-38-2-52 8z"/><path d="M80 34v62"/>' +
+      '<path d="M126 18c6 6 6 18 0 24M136 10c11 11 11 30 0 41" opacity=".7"/><path d="M40 46h26M40 56h26M40 66h18M94 46h26M94 56h26M94 66h18" opacity=".45"/></svg>' +
+      '<h2>Tus libros, en voz alta</h2><p>Agrega un PDF, EPUB o TXT y escúchalo con la voz que quieras, sin internet y con la pantalla bloqueada.</p>' +
+      '<button class="boton" data-a="importar">' + ico('mas') + 'Agregar libro</button></div>';
+  }
+  if (ultimo) {
+    const pct = Math.round((ultimo.pct || 0) * 100);
+    const rest = ultimo.total ? tiempo(restanteDe(ultimo.total, (ultimo.pos && ultimo.pos.c) || 0)) : '';
+    const sonandoEste = L && L.meta.id === ultimo.id && est.sonando;
+    h += '<div class="continuar" role="button" data-a="abrir" data-id="' + ultimo.id + '">' +
+      (ultimo.portada ? '<div class="fondo-borroso" style="background-image:url(' + ultimo.portada + ')"></div>' : '') +
+      portadaHtml(ultimo) + '<div class="info"><span class="eti">Seguir escuchando</span><b>' + esc(ultimo.titulo) + '</b><span class="sub">' + pct + ' %' + (rest ? ' · faltan ' + rest : '') + '</span>' +
+      '<div class="barra"><i style="width:' + pct + '%"></i></div></div>' +
+      '<button class="boton-play" data-a="play-libro" data-id="' + ultimo.id + '" aria-label="' + (sonandoEste ? 'Pausar' : 'Escuchar') + '">' + ico(sonandoEste ? 'pausa' : 'play') + '</button></div>';
+  }
+  const leyendo = orden.filter(b => b.abierto && !terminado(b) && b !== ultimo);
+  if (leyendo.length) h += '<div class="seccion-t">Leyendo · ' + leyendo.length + '</div><div class="fila-h">' + leyendo.map((b, k) => tarjetaLibro(b, k)).join('') + '</div>';
+  const cols = todasColecciones().filter(c => c.items.length);
+  if (cols.length) h += '<div class="seccion-t con-boton">Colecciones<button data-a="ir-colecciones">Ver todas</button></div><div class="fila-h cols">' +
+    cols.slice(0, 8).map((c, k) => '<div class="coleccion" role="button" data-a="abrir-col" data-col="' + c.id + '" style="animation-delay:' + k * 40 + 'ms">' + portadaColeccion(c) + '<b>' + esc(c.nombre) + '</b><span class="sub">' + (c.origen === 'kindle' ? 'Kindle · ' : '') + c.items.length + ' libros</span></div>').join('') + '</div>';
+  const recientes = [...libros].sort((a, b) => b.creado - a.creado).slice(0, 12);
+  h += '<div class="seccion-t con-boton">Agregados hace poco<button data-a="ir-todos">Ver todos</button></div><div class="rejilla">' + recientes.map((b, k) => tarjetaLibro(b, k)).join('') + '</div>';
+  return h;
+}
+
+function htmlBiblioteca() {
+  if (estante.abierta) {
+    const c = todasColecciones().find(x => x.id === estante.abierta);
+    if (!c) { estante.abierta = null; return htmlBiblioteca(); }
+    let h = '<button class="volver-col" data-a="cerrar-col">' + ico('atras') + 'Colecciones</button><h1 class="titulo-grande">' + esc(c.nombre) + '</h1>' +
+      '<p class="nota" style="margin:-10px 2px 16px">' + (c.origen === 'kindle' ? 'Colección de tu Kindle' + (kindle && kindle.fecha ? ' · actualizada ' + new Date(kindle.fecha * 1000).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }) : '') : 'Colección tuya') +
+      ' · ' + nLibros(c.items.length) + (c.origen === 'propia' ? ' · <a data-a="editar-col" data-col="' + c.id + '">Editar</a>' : '') + '</p>';
+    if (!c.items.length) return h + '<p class="nota">Todavía no hay libros. Agrégalos desde el menú ⋯ de cada libro.</p>';
+    return h + '<div class="rejilla">' + c.items.map((it, k) => it.libro ? tarjetaLibro(it.libro, k, it.estado === 'complete' ? 'Terminado en el Kindle' : null) : tarjetaNube(it, k)).join('') + '</div>';
+  }
+  let h = '<h1 class="titulo-grande">Biblioteca</h1>' + segmento([['colecciones', 'Colecciones'], ['todos', 'Todos'], ['terminados', 'Terminados']], estante.modo, 'modo-est');
+  if (estante.modo === 'colecciones') {
+    const cols = todasColecciones();
+    const propias = cols.filter(c => c.origen === 'propia'), dk = cols.filter(c => c.origen === 'kindle');
+    h += '<div class="seccion-t con-boton">Mis colecciones<button data-a="nueva-col">+ Nueva</button></div>';
+    h += propias.length ? '<div class="rejilla cols">' + propias.map(tarjetaCol).join('') + '</div>' : '<p class="nota">Crea colecciones para ordenar tus libros (por ejemplo «Maestría» o «Para dormir»).</p>';
+    h += '<div class="seccion-t">Del Kindle</div>';
+    h += dk.length ? '<div class="rejilla cols">' + dk.map(tarjetaCol).join('') + '</div>'
+      : '<p class="nota">Aquí salen las colecciones de KOReader cuando el Kindle las manda con el plugin de Mi Lector (Ajustes › Kindle · KOReader).</p>';
+    return h;
+  }
+  let lista = libros.filter(b => estante.modo === 'terminados' ? terminado(b) : true);
+  if (estante.modo === 'todos' && estante.filtro !== 'todos') lista = lista.filter(b => estante.filtro === 'leyendo' ? (b.abierto && !terminado(b)) : estante.filtro === 'nuevos' ? !b.abierto : terminado(b));
+  const ord = { recientes: (a, b) => (b.abierto || b.creado) - (a.abierto || a.creado), titulo: (a, b) => a.titulo.localeCompare(b.titulo, 'es'), autor: (a, b) => (a.autor || 'zzz').localeCompare(b.autor || 'zzz', 'es') }[estante.orden];
+  lista.sort(ord);
+  if (estante.modo === 'todos') h += '<div class="chips-lin">' + [['todos', 'Todos'], ['leyendo', 'Leyendo'], ['nuevos', 'Sin empezar']].map(f => '<button data-a="filtro" data-v="' + f[0] + '" aria-pressed="' + (estante.filtro === f[0]) + '">' + f[1] + '</button>').join('') + '</div>';
+  h += '<div class="orden">Ordenar: ' + [['recientes', 'Recientes'], ['titulo', 'Título'], ['autor', 'Autor']].map(o => '<button data-a="orden" data-v="' + o[0] + '" aria-pressed="' + (estante.orden === o[0]) + '">' + o[1] + '</button>').join('') + '</div>';
+  if (!lista.length) return h + '<p class="nota">' + (estante.modo === 'terminados' ? 'Aquí aparecen los libros que termines o marques como leídos.' : 'No hay libros aquí.') + '</p>';
+  return h + '<div class="rejilla">' + lista.map((b, k) => tarjetaLibro(b, k)).join('') + '</div>';
+}
+function tarjetaCol(c, k) {
+  return '<div class="coleccion" role="button" data-a="abrir-col" data-col="' + c.id + '" style="animation-delay:' + Math.min(k * 40, 400) + 'ms">' + portadaColeccion(c) +
+    '<b>' + esc(c.nombre) + '</b><span class="sub">' + nLibros(c.items.length) + (c.origen === 'kindle' ? ' · ' + c.items.filter(x => x.libro).length + ' aquí' : '') + '</span></div>';
+}
+
 function pintarBiblio() {
   let v = $('#biblio');
   if (!v) {
@@ -193,43 +315,25 @@ function pintarBiblio() {
     v.id = 'biblio'; v.className = 'vista';
     $('#app').appendChild(v);
     v.addEventListener('click', clicBiblio);
+    // Mantener presionado un libro abre sus opciones (como en el iPhone)
+    let reloj = null, x0 = 0, y0 = 0;
+    v.addEventListener('touchstart', e => {
+      const t = e.target.closest('.libro[data-id]'); if (!t || e.target.closest('.mas')) return;
+      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY;
+      reloj = setTimeout(() => { reloj = null; suprimirClic = true; vibrar(); t.classList.add('presionado'); setTimeout(() => t.classList.remove('presionado'), 300); menuLibro(t.dataset.id); }, 480);
+    }, { passive: true });
+    v.addEventListener('touchmove', e => { if (reloj && (Math.abs(e.touches[0].clientX - x0) > 8 || Math.abs(e.touches[0].clientY - y0) > 8)) { clearTimeout(reloj); reloj = null; } }, { passive: true });
+    v.addEventListener('touchend', () => { if (reloj) { clearTimeout(reloj); reloj = null; } });
+    v.addEventListener('contextmenu', e => { if (e.target.closest('.libro')) e.preventDefault(); });
   }
-  const orden = [...libros].sort((a, b) => (b.abierto || 0) - (a.abierto || 0) || b.creado - a.creado);
-  const ultimo = orden.find(b => b.abierto);
   const con = L && (est.sonando || est.cargado === L.meta.id);
-  let h = '<header class="cab" id="cab-b"><span class="chico">Biblioteca</span><button class="redondo" data-a="ajustes" aria-label="Ajustes">' + ico('ajustes') + '</button></header>';
-  h += '<div class="desliza" id="sc-b"><h1 class="titulo-grande">Biblioteca</h1>';
-  if (!libros.length) {
-    h += '<div class="vacio"><svg class="dibujo" viewBox="0 0 160 120" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--acento)">' +
-      '<path d="M80 34c-14-10-34-12-52-8v62c18-4 38-2 52 8 14-10 34-12 52-8V26c-18-4-38-2-52 8z"/><path d="M80 34v62"/>' +
-      '<path d="M126 18c6 6 6 18 0 24M136 10c11 11 11 30 0 41" opacity=".7"/><path d="M40 46h26M40 56h26M40 66h18M94 46h26M94 56h26M94 66h18" opacity=".45"/></svg>' +
-      '<h2>Tus libros, en voz alta</h2><p>Agrega un PDF, EPUB o TXT y escúchalo con la voz que quieras, sin internet y con la pantalla bloqueada.</p>' +
-      '<button class="boton" data-a="importar">' + ico('mas') + 'Agregar libro</button></div>';
-  } else {
-    if (ultimo) {
-      const pct = Math.round((ultimo.pct || 0) * 100);
-      const rest = ultimo.total ? tiempo(restanteDe(ultimo.total, (ultimo.pos && ultimo.pos.c) || 0)) : '';
-      const sonandoEste = L && L.meta.id === ultimo.id && est.sonando;
-      h += '<div class="continuar" role="button" data-a="abrir" data-id="' + ultimo.id + '">' +
-        (ultimo.portada ? '<div class="fondo-borroso" style="background-image:url(' + ultimo.portada + ')"></div>' : '') +
-        portadaHtml(ultimo) + '<div class="info"><span class="eti">Seguir escuchando</span><b>' + esc(ultimo.titulo) + '</b><span class="sub">' + pct + ' %' + (rest ? ' · faltan ' + rest : '') + '</span>' +
-        '<div class="barra"><i style="width:' + pct + '%"></i></div></div>' +
-        '<button class="boton-play" data-a="play-libro" data-id="' + ultimo.id + '" aria-label="' + (sonandoEste ? 'Pausar' : 'Escuchar') + '">' + ico(sonandoEste ? 'pausa' : 'play') + '</button></div>';
-    }
-    h += '<div class="seccion-t">Mis libros · ' + libros.length + '</div><div class="rejilla">';
-    orden.forEach((b, k) => {
-      const pct = Math.round((b.pct || 0) * 100);
-      const sub = b.nuevo ? (b.tipo || '').toUpperCase() : (pct >= 99 ? 'Terminado' : pct + ' %');
-      h += '<button class="libro" data-a="abrir" data-id="' + b.id + '" style="animation-delay:' + Math.min(k * 45, 450) + 'ms">' + portadaHtml(b) +
-        (b.nuevo ? '<span class="nuevo">NUEVO</span>' : '') +
-        '<span class="mas" data-a="menu-libro" data-id="' + b.id + '" role="button" aria-label="Opciones">' + ico('puntos') + '</span>' +
-        '<div class="barra"><i style="width:' + pct + '%"></i></div><b>' + esc(b.titulo) + '</b><span class="sub">' + esc(b.autor ? b.autor + ' · ' : '') + sub + '</span></button>';
-    });
-    h += '</div>';
-  }
-  h += '</div>';
-  if (libros.length) h += '<button class="fab" data-a="importar" aria-label="Agregar libro">' + ico('mas') + '</button>';
+  const titulo = pestana === 'inicio' ? 'Inicio' : estante.abierta ? ((todasColecciones().find(c => c.id === estante.abierta) || {}).nombre || 'Biblioteca') : 'Biblioteca';
+  let h = '<header class="cab" id="cab-b"><span class="chico">' + esc(titulo) + '</span><button class="redondo" data-a="ajustes" aria-label="Ajustes">' + ico('ajustes') + '</button></header>';
+  h += '<div class="desliza" id="sc-b">' + (pestana === 'inicio' ? htmlInicio() : htmlBiblioteca()) + '</div>';
+  h += '<button class="fab" data-a="importar" aria-label="Agregar libro">' + ico('mas') + '</button>';
   if (con) h += miniHtml();
+  h += '<nav class="pestanas"><button data-a="pestana" data-v="inicio" aria-pressed="' + (pestana === 'inicio') + '">' + ico('inicioCasa') + '<span>Inicio</span></button>' +
+    '<button data-a="pestana" data-v="biblioteca" aria-pressed="' + (pestana === 'biblioteca') + '">' + ico('estante') + '<span>Biblioteca</span></button></nav>';
   v.className = 'vista' + (con ? ' con-mini' : '') + (vista === 'lector' ? ' atras' : '');
   const scAnt = $('#sc-b') ? $('#sc-b').scrollTop : 0;
   v.innerHTML = h;
@@ -247,19 +351,95 @@ function miniHtml() {
     '<button class="boton-play" data-a="play-libro" data-id="' + L.meta.id + '" aria-label="' + (est.sonando ? 'Pausar' : 'Escuchar') + '">' + ico(est.sonando ? 'pausa' : 'play') + '</button></div>';
 }
 
+function irArriba() { const sc = $('#sc-b'); if (sc) sc.scrollTop = 0; }
 async function clicBiblio(e) {
+  if (suprimirClic) { suprimirClic = false; e.preventDefault(); return; }
   const el = e.target.closest('[data-a]'); if (!el) return;
   const a = el.dataset.a, id = el.dataset.id;
+  if (a === 'menu-libro') { e.stopPropagation(); menuLibro(id); return; }
   if (a === 'importar') { $('#archivo').value = ''; $('#archivo').click(); }
   else if (a === 'abrir') abrirLector(id);
-  else if (a === 'menu-libro') { e.stopPropagation(); menuLibro(id); }
   else if (a === 'ajustes') hojaAjustes();
+  else if (a === 'pestana') { if (pestana === el.dataset.v && estante.abierta) estante.abierta = null; pestana = el.dataset.v; vibrar(); pintarBiblio(); irArriba(); }
+  else if (a === 'ir-colecciones') { pestana = 'biblioteca'; estante.modo = 'colecciones'; estante.abierta = null; pintarBiblio(); irArriba(); }
+  else if (a === 'ir-todos') { pestana = 'biblioteca'; estante.modo = 'todos'; estante.abierta = null; pintarBiblio(); irArriba(); }
+  else if (a === 'abrir-col') { pestana = 'biblioteca'; estante.abierta = el.dataset.col; pintarBiblio(); irArriba(); }
+  else if (a === 'cerrar-col') { estante.abierta = null; pintarBiblio(); irArriba(); }
+  else if (a === 'modo-est') { moverSegmento(el); estante.modo = el.dataset.v; setTimeout(pintarBiblio, 220); }
+  else if (a === 'filtro') { estante.filtro = el.dataset.v; pintarBiblio(); }
+  else if (a === 'orden') { estante.orden = el.dataset.v; pintarBiblio(); }
+  else if (a === 'nueva-col') hojaNuevaColeccion();
+  else if (a === 'editar-col') hojaEditarColeccion(el.dataset.col);
+  else if (a === 'bajar-kindle') bajarDelKindle(el.dataset.archivo, el);
+  else if (a === 'no-subido') toast('Ese libro está en tu Kindle pero todavía no lo sube. En el Kindle usa «Mi Lector › Sincronizar».');
   else if (a === 'play-libro') {
     e.stopPropagation(); vibrar();
     if (!L || L.meta.id !== id) await cargarLibro(id);
     await alternar();
     pintarBiblio();
   }
+}
+
+async function bajarDelKindle(archivo, el) {
+  if (!Sync.conectado()) { toast('Conecta tu servidor en Ajustes'); return; }
+  if (el) el.classList.add('bajando');
+  try {
+    const bytes = await Sync.bajarLibro(archivo, 'kindle');
+    const m = await importarUno(new File([bytes], archivo), { nube: true, kindle: true });
+    if (m) {
+      const dato = ((kindle && kindle.colecciones) || []).flatMap(c => c.libros || []).find(x => x.archivo === archivo);
+      if (dato && dato.estado === 'complete') { m.terminado = true; await DB.guardarLibro(m); }
+      pintarBiblio(); abrirLector(m.id);
+    }
+  } catch (e) { toast('No pude bajar ese libro. Revisa tu conexión.'); }
+  if (el) el.classList.remove('bajando');
+}
+
+function hojaNuevaColeccion(alCrear) {
+  const h = hoja({ titulo: 'Nueva colección', cuerpo: '<div class="campos"><input id="col-n" placeholder="Nombre (por ejemplo «Maestría»)" maxlength="60"></div>' +
+    '<button class="boton" data-a="crear" style="width:100%;justify-content:center;margin-top:12px">Crear</button>', alAccion: (a, el, hh) => {
+    if (a !== 'crear') return;
+    const n = hh.el.querySelector('#col-n').value.trim();
+    if (!n) return;
+    const c = { id: 'c' + Date.now().toString(36), nombre: n, libros: [], creado: Date.now() };
+    colecciones.push(c); guardarColecciones(); hh.cerrar(); pintarBiblio();
+    if (alCrear) alCrear(c);
+  } });
+  setTimeout(() => { const i = h.el.querySelector('#col-n'); if (i) i.focus(); }, 450);
+}
+function hojaEditarColeccion(id) {
+  const c = colecciones.find(x => x.id === id); if (!c) return;
+  let confirmar = false;
+  hoja({ titulo: 'Editar colección', cuerpo: '<div class="campos"><input id="col-n" value="' + esc(c.nombre) + '" maxlength="60"></div>' +
+    '<button class="boton" data-a="guardar" style="width:100%;justify-content:center;margin:12px 0">Guardar</button>' +
+    '<button class="fila peligro" data-a="borrar">' + ico('basura') + '<div class="txt"><b id="bc">Borrar colección</b><span>Los libros no se borran</span></div></button>', alAccion: (a, el, hh) => {
+    if (a === 'guardar') { const n = hh.el.querySelector('#col-n').value.trim(); if (n) { c.nombre = n; guardarColecciones(); hh.cerrar(); pintarBiblio(); } }
+    if (a === 'borrar') {
+      if (!confirmar) { confirmar = true; hh.el.querySelector('#bc').textContent = 'Toca otra vez para borrarla'; return; }
+      colecciones = colecciones.filter(x => x.id !== id); guardarColecciones(); estante.abierta = null; hh.cerrar(); pintarBiblio();
+    }
+  } });
+}
+function hojaColeccionesDe(b) {
+  const pintar = () => '<div class="lista">' + colecciones.map(c => '<button class="fila' + (c.libros.includes(b.id) ? ' sel' : '') + '" data-a="t" data-v="' + c.id + '"><div class="txt"><b>' + esc(c.nombre) + '</b><span>' + nLibros(c.libros.length) + '</span></div><svg class="ico marca" viewBox="0 0 24 24">' + IC.check + '</svg></button>').join('') +
+    '<button class="fila" data-a="nueva">' + ico('mas') + '<div class="txt"><b>Nueva colección</b></div></button></div>';
+  hoja({ titulo: 'Agregar a colección', cuerpo: pintar(), alAccion: (a, el, h) => {
+    if (a === 't') {
+      const c = colecciones.find(x => x.id === el.dataset.v); if (!c) return;
+      if (c.libros.includes(b.id)) c.libros = c.libros.filter(x => x !== b.id); else c.libros.push(b.id);
+      guardarColecciones(); el.classList.toggle('sel'); vibrar(); pintarBiblio();
+    }
+    if (a === 'nueva') { h.cerrar(); hojaNuevaColeccion(c => { c.libros.push(b.id); guardarColecciones(); pintarBiblio(); toast('Agregado a ' + c.nombre); }); }
+  } });
+}
+function hojaEditarLibro(b) {
+  hoja({ titulo: 'Editar datos', cuerpo: '<div class="campos"><input id="ed-t" value="' + esc(b.titulo) + '" placeholder="Título"><input id="ed-a" value="' + esc(b.autor || '') + '" placeholder="Autor"></div>' +
+    '<button class="boton" data-a="guardar" style="width:100%;justify-content:center;margin-top:12px">Guardar</button>', alAccion: async (a, el, h) => {
+    if (a !== 'guardar') return;
+    const t = h.el.querySelector('#ed-t').value.trim(), au = h.el.querySelector('#ed-a').value.trim();
+    if (t) b.titulo = t; b.autor = au;
+    await DB.guardarLibro(b); h.cerrar(); pintarBiblio(); toast('Guardado');
+  } });
 }
 
 // ---------- Importar ----------
@@ -283,7 +463,7 @@ async function importarUno(f, op = {}) {
     const id = 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     const meta = { id, titulo: r.titulo, autor: r.autor || '', tipo: r.tipo, idioma: r.idioma, portada: r.portada || '', creado: Date.now(), abierto: 0,
       total, nOr: ors.length, paginas: r.paginas || 0, pos: { i: 0, t: 0, c: 0 }, pct: 0, nuevo: true,
-      md5: r.md5, md5Nombre: r.md5Nombre, archivo: r.archivo, subido: !!op.nube };
+      md5: r.md5, md5Nombre: r.md5Nombre, archivo: r.archivo, subido: !!op.nube, deKindle: !!op.kindle };
     await DB.guardarNuevo(meta, { id, parrafos: r.parrafos, capitulos: r.capitulos }, bytes.buffer);
     libros.push(meta);
     h.cerrar();
@@ -327,8 +507,21 @@ async function sincronizarBiblioteca(manual) {
   let subidos = 0, bajados = 0;
   try {
     const remotos = await Sync.listarLibros();
-    const enNube = new Set(remotos.map(r => r.nombre));
+    try {
+      nubeKindle = await Sync.listarLibros('kindle'); guardarJSON(LLAVE_NUBE_K, nubeKindle);
+      const k = await Sync.leerJSON('.milector/colecciones.json');
+      if (k) {
+        kindle = k; guardarJSON(LLAVE_KINDLE, kindle);
+        // Lo que en el Kindle está terminado, aquí también
+        (k.colecciones || []).concat([{ libros: k.terminados || [] }]).forEach(c => (c.libros || []).forEach(x => {
+          const b = libroPorArchivo(x.archivo);
+          if (b && x.estado === 'complete' && !b.terminado) { b.terminado = true; DB.guardarLibro(b).catch(() => {}); }
+        }));
+      }
+    } catch (e) { /* todavía no hay nada del Kindle */ }
+    const enNube = new Set(remotos.map(r => r.nombre).concat(nubeKindle.map(r => r.nombre)));
     for (const b of libros) {
+      if (b.deKindle) continue;
       if (b.archivo && !enNube.has(b.archivo) && (!b.subido || manual)) { if (await subirLibro(b)) subidos++; }
       else if (b.archivo && enNube.has(b.archivo) && !b.subido) { b.subido = true; DB.guardarLibro(b).catch(() => {}); }
     }
@@ -338,6 +531,7 @@ async function sincronizarBiblioteca(manual) {
       const bytes = await Sync.bajarLibro(r.nombre);
       if (await importarUno(new File([bytes], r.nombre), { nube: true })) bajados++;
     }
+    pintarBiblio();
     if (manual) toast(bajados || subidos ? (bajados ? bajados + (bajados === 1 ? ' libro nuevo' : ' libros nuevos') : '') + (bajados && subidos ? ' · ' : '') + (subidos ? subidos + ' subido' + (subidos === 1 ? '' : 's') : '') : 'Tu biblioteca ya está al día');
     else if (subidos) toast(subidos === 1 ? 'Subí 1 libro a tu servidor' : 'Subí ' + subidos + ' libros a tu servidor');
   } catch (e) {
@@ -1009,12 +1203,27 @@ function menuLibro(id) {
   let confirmar = false;
   const cuerpo = '<div style="display:flex;gap:14px;align-items:center;margin-bottom:14px"><div style="width:56px">' + portadaHtml(b) + '</div><div><b style="font-size:17px">' + esc(b.titulo) + '</b>' +
     '<div class="nota" style="margin:4px 0 0">' + (b.tipo || '').toUpperCase() + (b.paginas ? ' · ' + b.paginas + ' páginas' : '') + ' · ' + tiempo((b.total || 0) / LPS) + ' de audio</div></div></div>' +
+    '<div class="lista" style="margin-bottom:10px">' +
+    '<button class="fila" data-a="leer">' + ico('play') + '<div class="txt"><b>' + (b.abierto ? 'Seguir escuchando' : 'Empezar a escuchar') + '</b></div></button>' +
+    '<button class="fila" data-a="terminado">' + ico('check') + '<div class="txt"><b>' + (terminado(b) ? 'Marcar como no terminado' : 'Marcar como terminado') + '</b></div></button>' +
+    '<button class="fila" data-a="colecciones">' + ico('coleccion') + '<div class="txt"><b>Agregar a colección</b><span>' + (colecciones.filter(c => c.libros.includes(b.id)).map(c => c.nombre).join(', ') || 'En ninguna todavía') + '</span></div></button>' +
+    '<button class="fila" data-a="editar">' + ico('editar') + '<div class="txt"><b>Editar título y autor</b></div></button></div>' +
     '<div class="etq">Idioma del libro</div>' + segmento(IDIOMAS_DETECTABLES.map(l => [l, nombreIdioma(l)]), b.idioma, 'idioma') +
     '<div class="lista">' + (b.tipo === 'txt' ? '' : !b.md5 ? '<p class="nota">Para sincronizarlo con el Kindle, quítalo y vuelve a agregarlo (se agregó antes de que existiera la sincronización).</p>'
       : '<button class="fila" data-a="kindle">' + ico('libro') + '<div class="txt"><b>Sincronizar con el Kindle</b><span>' + (Sync.conectado() ? 'Trae o guarda el avance en KOReader' : 'Primero conecta KOReader en Ajustes') + '</span></div></button>') +
     '<button class="fila" data-a="inicio">' + ico('inicio') + '<div class="txt"><b>Empezar desde el inicio</b></div></button>' +
     '<button class="fila peligro" data-a="borrar">' + ico('basura') + '<div class="txt"><b id="b-txt">Quitar de la biblioteca</b></div></button></div>';
   hoja({ titulo: 'Libro', cuerpo, alAccion: async (a, el, h) => {
+    if (a === 'leer') { h.cerrar(); abrirLector(id); return; }
+    if (a === 'terminado') {
+      b.terminado = !terminado(b);
+      if (!b.terminado && (b.pct || 0) >= 0.99) b.pct = 0.98;
+      await DB.guardarLibro(b); h.cerrar(); pintarBiblio(); vibrar();
+      toast(b.terminado ? 'Marcado como terminado' : 'Marcado como no terminado');
+      return;
+    }
+    if (a === 'colecciones') { h.cerrar(); setTimeout(() => hojaColeccionesDe(b), 300); return; }
+    if (a === 'editar') { h.cerrar(); setTimeout(() => hojaEditarLibro(b), 300); return; }
     if (a === 'idioma') {
       moverSegmento(el); b.idioma = el.dataset.v; await DB.guardarLibro(b);
       if (L && L.meta.id === id) { await recargarMotor(); if (est.cargado === id) Voz.config(configVoz()); }
@@ -1047,6 +1256,7 @@ function menuLibro(id) {
       }
       if (L && L.meta.id === id) { if (est.cargado === id) await Voz.detener(); L = null; est.cargado = ''; est.sonando = false; }
       await DB.borrar(id); libros = libros.filter(x => x.id !== id);
+      colecciones.forEach(c => { c.libros = c.libros.filter(x => x !== id); }); guardarColecciones();
       h.cerrar(); pintarBiblio(); toast('Libro quitado');
     }
   } });
@@ -1076,7 +1286,8 @@ async function hojaAjustes() {
     }
     const srv = esc((Sync.cfg.servidor || SERVIDOR_KOREADER).replace(/\/+$/, ''));
     h += '<p class="nota"><b>Avance en el Kindle:</b> abre un libro › menú de arriba › <b>herramientas (llave)</b> › <b>Sincronización de progreso</b>. En «Servidor de sincronización personalizado» pon <b>' + srv + '</b> e <b>inicia sesión</b> con el mismo usuario. Deja «Coincidencia de documentos» en <b>Binario</b>.</p>' +
-      (srv.indexOf('koreader.rocks') < 0 ? '<p class="nota"><b>Libros en el Kindle:</b> en la pantalla de archivos › menú de arriba › <b>herramientas (llave)</b> › <b>Almacenamiento en la nube</b> › <b>+</b> › <b>WebDAV</b>. Dirección: <b>' + srv + '/libros</b>, con tu mismo usuario y contraseña. Dentro, en el menú, «<b>Sync settings</b>» elige una carpeta del Kindle, y «<b>Sync now</b>» baja los libros nuevos. Para mandar uno del Kindle al iPhone usa «<b>Upload file</b>».</p>' : '');
+      (srv.indexOf('koreader.rocks') < 0 ? '<p class="nota"><b>Libros en el Kindle:</b> en la pantalla de archivos › menú de arriba › <b>herramientas (llave)</b> › <b>Almacenamiento en la nube</b> › <b>+</b> › <b>WebDAV</b>. Dirección: <b>' + srv + '/libros</b>, con tu mismo usuario y contraseña. Dentro, en el menú, «<b>Sync settings</b>» elige una carpeta del Kindle, y «<b>Sync now</b>» baja los libros nuevos. Para mandar uno del Kindle al iPhone usa «<b>Upload file</b>».</p>' +
+        '<p class="nota"><b>Colecciones del Kindle:</b> con el plugin «Mi Lector» para KOReader, en el Kindle tocas <b>herramientas › Mi Lector › Sincronizar ahora</b> y aquí aparecen tus colecciones en Biblioteca, con sus libros listos para bajar. Ese mismo botón también baja al Kindle los libros nuevos del iPhone.</p>' : '');
     return h;
   };
   const cuerpo = () => '<div class="etq">Voz que prefieres</div>' + segmento([['f', 'Mujer'], ['m', 'Hombre']], A.genero, 'genero') +

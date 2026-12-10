@@ -44,6 +44,16 @@ El servidor propio también guarda los archivos de los libros, en `/libros/` (We
 
 Como es el mismo archivo en los dos lados, la sincronización del avance lo reconoce sola.
 
+### Colecciones del Kindle (plugin de KOReader)
+
+`kindle/milector.koplugin` es un plugin para KOReader. Se copia la carpeta a `koreader/plugins/` del Kindle (por USB) y se reinicia KOReader. Usa la misma cuenta y servidor de «Sincronización de progreso». En herramientas › **Mi Lector** › **Sincronizar ahora**:
+
+1. Manda las colecciones de KOReader (con lo que ya terminaste) a `/libros/.milector/colecciones.json`.
+2. Sube a `/libros/kindle/` los libros de esas colecciones, para bajarlos en el iPhone cuando quieras.
+3. Baja a la carpeta «Mi Lector» del Kindle los libros nuevos que mandaste desde el iPhone (hace lo mismo que «Sync now»).
+
+También queda como acción «Mi Lector: sincronizar» para un gesto o un botón. Se probó con KOReader simulado contra el servidor (`luajit`).
+
 Cómo se reconoce el libro: igual que KOReader, con el MD5 de pedazos del archivo (`js/md5.js`). La posición va como número de página en los PDF y como *xpointer* en los EPUB (`/body/DocFragment[3]/body/div/p[5]`); si no se puede ubicar exacto, se usa el porcentaje. Los TXT no se sincronizan. Los libros agregados antes de la versión 1.3 hay que volverlos a agregar.
 
 ## Voces más naturales

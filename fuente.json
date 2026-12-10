@@ -42,6 +42,14 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "1.5.0",
+          "date": "2026-12-09",
+          "localizedDescription": "Pestaña Biblioteca con colecciones (tuyas y las de tu Kindle), filtros y orden. Menú ⋯ arreglado y al mantener presionado un libro: marcar como terminado, agregar a colección, editar título y autor.",
+          "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/lector/MiLector.ipa",
+          "size": 3575191,
+          "minOSVersion": "14.0"
+        },
+        {
           "version": "1.4.0",
           "date": "2026-12-09",
           "localizedDescription": "Pasa los libros entre el iPhone y el Kindle a través de tu servidor: lo que agregas aquí se sube solo, y lo que subes desde KOReader (Almacenamiento en la nube › WebDAV) se baja solo aquí.",
