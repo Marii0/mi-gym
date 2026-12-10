@@ -66,8 +66,10 @@ final class VozIA: NSObject, URLSessionDownloadDelegate {
     /// Genera la voz de un texto. Llamar dentro de `cola`.
     func generar(_ texto: String, idioma: String, voz: Int, vel: Float) -> [Float] {
         guard cargarSiHaceFalta(), let t = tts else { return [] }
-        let limpio = texto.trimmingCharacters(in: .whitespacesAndNewlines)
+        var limpio = texto.trimmingCharacters(in: .whitespacesAndNewlines)
         if limpio.isEmpty { return [] }
+        // Supertonic apenas sube el tono con un "?"; con "??" sí se oye como pregunta.
+        limpio = limpio.replacingOccurrences(of: "(?<!\\?)\\?(?!\\?)", with: "??", options: .regularExpression)
         var g = SherpaOnnxGenerationConfig()
         g.sid = Int32(max(0, min(voz, 9)))
         g.speed = max(0.5, min(vel, 2.5))
@@ -92,12 +94,13 @@ final class VozIA: NSObject, URLSessionDownloadDelegate {
     }
 
     /// Junta pedazos (cada uno en su idioma) en un solo buffer de audio, con una pausita entre ellos.
-    func buffer(pedazos: [(texto: String, idioma: String)], voz: Int, vel: Float) -> AVAudioPCMBuffer? {
+    func buffer(pedazos: [(texto: String, idioma: String, susurro: Bool)], voz: Int, vel: Float) -> AVAudioPCMBuffer? {
         var todo: [Float] = []
         let pausa = [Float](repeating: 0, count: Int(frecuencia * 0.06))
         for (k, p) in pedazos.enumerated() {
-            let m = generar(p.texto, idioma: p.idioma, voz: voz, vel: vel)
+            var m = generar(p.texto, idioma: p.idioma, voz: voz, vel: p.susurro ? vel * 0.94 : vel)
             if m.isEmpty { continue }
+            if p.susurro { m = Susurro.aplicar(m) }
             if k > 0 && !todo.isEmpty { todo.append(contentsOf: pausa) }
             todo.append(contentsOf: m)
         }
@@ -174,5 +177,79 @@ final class VozIA: NSObject, URLSessionDownloadDelegate {
         bytesPrevios += a.tam
         indice += 1
         siguiente()
+    }
+}
+
+
+/// Convierte voz normal en susurro, sin internet. En un susurro las cuerdas vocales no vibran: solo pasa aire.
+/// Por cada pedacito de 23 ms se mide la forma de la boca (envolvente LPC) y se vuelve a crear el sonido con
+/// ruido (aire) en lugar de la vibración. Quedan las mismas palabras y la misma voz, sin tono, y más bajito.
+enum Susurro {
+    static func aplicar(_ x: [Float], volumen: Double = 0.55) -> [Float] {
+        let n = x.count
+        let N = 1024, hop = 256, p = 40
+        if n < N / 4 { return x }
+        var pre = [Double](repeating: 0, count: n)
+        pre[0] = Double(x[0])
+        for k in 1..<n { pre[k] = Double(x[k]) - 0.97 * Double(x[k - 1]) }
+        let w = (0..<N).map { 0.5 - 0.5 * cos(2 * Double.pi * Double($0) / Double(N - 1)) }
+        var salida = [Double](repeating: 0, count: n + N)
+        var norma = [Double](repeating: 0, count: n + N)
+        var f = [Double](repeating: 0, count: N), y = [Double](repeating: 0, count: N)
+        var r = [Double](repeating: 0, count: p + 1), a = [Double](repeating: 0, count: p + 1), tmp = a
+        var semilla: UInt64 = 0x9E3779B97F4A7C15
+        func ruido() -> Double {   // xorshift, uniforme con varianza 1
+            semilla ^= semilla << 13; semilla ^= semilla >> 7; semilla ^= semilla << 17
+            return (Double(semilla >> 11) / Double(1 << 53) - 0.5) * 3.4641
+        }
+        var s = 0
+        while s < n {
+            var eo = 0.0
+            for k in 0..<N { let i = s + k; let v = (i < n ? pre[i] : 0) * w[k]; f[k] = v; eo += v * v }
+            if eo > 1e-10 {
+                for lag in 0...p { var acc = 0.0; var k = lag; while k < N { acc += f[k] * f[k - lag]; k += 1 }; r[lag] = acc }
+                r[0] *= 1.0001
+                // Levinson-Durbin
+                for i in 0...p { a[i] = 0 }
+                a[0] = 1
+                var e = r[0]
+                for i in 1...p {
+                    var acc = r[i]
+                    for j in 1..<i { acc += a[j] * r[i - j] }
+                    let kq = -acc / e
+                    for j in 0...i { tmp[j] = a[j] }
+                    for j in 1..<i { a[j] = tmp[j] + kq * tmp[i - j] }
+                    a[i] = kq
+                    e *= (1 - kq * kq)
+                    if e <= 0 { break }
+                }
+                var ey = 0.0
+                for k in 0..<N {
+                    var v = ruido()
+                    let m = min(p, k)
+                    if m > 0 { for j in 1...m { v -= a[j] * y[k - j] } }
+                    if !v.isFinite { v = 0 }
+                    y[k] = v
+                    let vw = v * w[k]; ey += vw * vw
+                }
+                let g = ey > 1e-20 ? (eo / ey).squareRoot() : 0
+                for k in 0..<N { salida[s + k] += y[k] * g * w[k]; norma[s + k] += w[k] * w[k] }
+            }
+            s += hop
+        }
+        var out = [Float](repeating: 0, count: n)
+        var prev = 0.0, maxO = 0.0, maxX: Float = 0
+        // De-énfasis parcial (queda más aireado) y un corte de graves: el susurro casi no tiene graves.
+        let rc = 1 / (2 * Double.pi * 250), dt = 1 / 44100.0, alfa = rc / (rc + dt)
+        var hpX = 0.0, hpY = 0.0
+        for k in 0..<n {
+            let v = salida[k] / max(norma[k], 1e-3) + 0.6 * prev
+            prev = v
+            hpY = alfa * (hpY + v - hpX); hpX = v
+            out[k] = Float(hpY)
+            maxO = max(maxO, abs(hpY)); maxX = max(maxX, abs(x[k]))
+        }
+        if maxO > 0 { let gg = Float(volumen * Double(maxX) / maxO); for k in 0..<n { out[k] *= gg } }
+        return out
     }
 }

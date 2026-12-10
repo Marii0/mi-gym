@@ -1,11 +1,11 @@
 // Mi Lector: biblioteca, lector con resaltado y reproductor.
 import * as DB from './db.js';
 import { importar } from './importar.js';
-import { dividir, detectar, cargarDiccionarios, IDIOMAS_DETECTABLES, cargarPronunciacion, pronunciar } from './texto.js';
+import { dividir, detectar, cargarDiccionarios, IDIOMAS_DETECTABLES, cargarPronunciacion, pronunciar, susurros } from './texto.js';
 import { Voz } from './voz.js';
 import { Sync, SERVIDOR_KOREADER } from './kosync.js';
 
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 const LPS = 14.5;          // letras por segundo a velocidad 1× (para estimar tiempos)
 const BL = 40;             // párrafos por bloque al pintar el texto
 
@@ -41,7 +41,7 @@ const LLENOS = new Set(['play', 'pausa', 'puntos']);
 const ico = (n, cls = '') => '<svg class="ico ' + (LLENOS.has(n) ? 'lleno ' : '') + cls + '" viewBox="0 0 24 24" aria-hidden="true">' + IC[n] + '</svg>';
 
 // ---------- Ajustes ----------
-const DEF = { genero: 'f', voces: {}, vel: 1, tono: 1, letra: 20, fuente: 'serif', tema: 'oscuro', inter: 1.62, mezcla: true, pronuncia: 'misma', motor: 'ia', vozIA: null };
+const DEF = { genero: 'f', voces: {}, vel: 1, tono: 1, letra: 20, fuente: 'serif', tema: 'oscuro', inter: 1.62, mezcla: true, pronuncia: 'misma', motor: 'ia', vozIA: null, susurro: true, tachado: 'avisa' };
 let A = (() => { try { return Object.assign({}, DEF, JSON.parse(localStorage.getItem('milector.ajustes')) || {}); } catch (e) { return { ...DEF }; } })();
 const guardarAj = () => { try { localStorage.setItem('milector.ajustes', JSON.stringify(A)); } catch (e) { /* lleno */ } };
 
@@ -110,6 +110,7 @@ function configVoz() {
 }
 
 // Pedazos de cada oración que están en otro idioma (los lee una voz de ese idioma).
+const AVISO_TACHADO = { es: 'tachado:', en: 'crossed out:', fr: 'barré :', pt: 'riscado:', it: 'barrato:', de: 'durchgestrichen:' };
 function calcularPartes() {
   const B = idiomaLibro();
   const otros = IDIOMAS_DETECTABLES.filter(x => x !== B);
@@ -131,27 +132,99 @@ function calcularPartes() {
     });
   }
   L.partes = partes; L.cuenta = cuenta; L.usados = Object.keys(cuenta);
-  // Con "misma voz": lo que está en otro idioma se reescribe para que la voz del libro lo pronuncie bien.
-  L.dichos = {}; L.mapas = {}; L.voz = {};
-  const misma = A.pronuncia === 'misma' && B === 'es';
-  for (const k in partes) {
-    const t = L.ors[k].t;
-    let d = '', pos = 0, cambio = false;
-    const mapa = [], resto = [];
-    const tramo = (a, b, dicho) => { const d0 = d.length; d += dicho != null ? dicho : t.slice(a, b); mapa.push([d0, d.length - d0, a, b - a, dicho != null ? 1 : 0]); };
-    for (const x of partes[k]) {
-      if (x.o < pos) continue;
-      tramo(pos, x.o, null);
-      const r = misma ? pronunciar(t.slice(x.o, x.o + x.n), x.l) : null;
-      if (r) { tramo(x.o, x.o + x.n, r); cambio = true; }
-      else { resto.push({ o: d.length, n: x.n, l: x.l }); tramo(x.o, x.o + x.n, null); }
-      pos = x.o + x.n;
+  // Tramos de párrafo (susurros y tachados) pasados a cada oración.
+  const porOracion = (mapaPar) => {
+    const r = {};
+    for (const p in mapaPar) {
+      for (let k = L.primera[p]; k != null && k < L.ors.length && L.ors[k].p === +p; k++) {
+        const o = L.ors[k];
+        for (const [po, pn] of mapaPar[p]) {
+          const a = Math.max(po - o.ini, 0), b = Math.min(po + pn - o.ini, o.t.length);
+          if (b > a) (r[k] = r[k] || []).push([a, b]);
+        }
+      }
     }
-    tramo(pos, t.length, null);
-    if (cambio) { L.dichos[k] = d; L.mapas[k] = mapa; }
-    if (resto.length) L.voz[k] = resto;
+    return r;
+  };
+  if (!L.susPar) L.susPar = susurros(L.par);
+  const sus = A.susurro !== false ? porOracion(L.susPar) : {};
+  const taPar = {}; L.par.forEach((p, i) => { if (p.ta) taPar[i] = p.ta; });
+  const tach = porOracion(taPar);
+  L.nSusurros = Object.keys(sus).length; L.nTachados = Object.keys(tach).length;
+  // Cada oración con algo especial se parte en tramos con: idioma (l), susurro (s) y tachado (x).
+  L.tramos = {}; L.dichos = {}; L.mapas = {}; L.voz = {}; L.piezas = {};
+  const misma = A.pronuncia === 'misma' && B === 'es';
+  const modoTa = A.tachado || 'avisa';
+  const aviso = AVISO_TACHADO[B] || AVISO_TACHADO.es;
+  const ks = new Set([...Object.keys(partes), ...Object.keys(sus), ...Object.keys(tach)]);
+  for (const kk of ks) {
+    const k = +kk, t = L.ors[k].t;
+    const cortes = new Set([0, t.length]);
+    const ext = [];
+    let pos = 0;
+    for (const x of (partes[k] || [])) { if (x.o < pos) continue; ext.push([x.o, x.o + x.n, x.l]); cortes.add(x.o); cortes.add(x.o + x.n); pos = x.o + x.n; }
+    (sus[k] || []).concat(tach[k] || []).forEach(([a, b]) => { cortes.add(a); cortes.add(b); });
+    const cs = [...cortes].filter(c => c >= 0 && c <= t.length).sort((a, b) => a - b);
+    const dentro = (lista, a, b) => (lista || []).some(([x, y]) => x <= a && b <= y);
+    const runs = [];
+    for (let j = 0; j + 1 < cs.length; j++) {
+      const a = cs[j], b = cs[j + 1]; if (b <= a) continue;
+      const e = ext.find(([x, y]) => x <= a && b <= y);
+      const r = { a, b, l: e ? e[2] : '', s: dentro(sus[k], a, b) ? 1 : 0, x: dentro(tach[k], a, b) ? 1 : 0 };
+      const u = runs[runs.length - 1];
+      if (u && u.l === r.l && u.s === r.s && u.x === r.x) u.b = b; else runs.push(r);
+    }
+    L.tramos[k] = runs;
+    // Lo que dice la voz del iPhone (con las palabras extranjeras reescritas si es "misma voz") y sus pedazos.
+    let d = '';
+    const mapa = [], segs = [], piezas = [];
+    const tramo = (a, b, dicho) => { const d0 = d.length; d += dicho != null ? dicho : t.slice(a, b); mapa.push([d0, d.length - d0, a, b - a, dicho != null ? 1 : 0]); return [d0, d.length - d0]; };
+    const seg = (o, n, l, s) => { const u = segs[segs.length - 1]; if (u && u[2] === l && u[3] === s && u[0] + u[1] === o) u[1] += n; else if (n > 0) segs.push([o, n, l, s]); };
+    const pieza = (txt, l, s) => { const u = piezas[piezas.length - 1]; if (u && u[1] === l && u[2] === s) u[0] += txt; else if (txt) piezas.push([txt, l, s]); };
+    runs.forEach((r, j) => {
+      const txt = t.slice(r.a, r.b);
+      if (r.x && modoTa === 'omite') { tramo(r.a, r.b, ''); return; }
+      if (r.x && modoTa === 'avisa' && !(runs[j - 1] && runs[j - 1].x)) {
+        const pre = (d && !/\s$/.test(d) ? ' ' : '') + aviso + ' ';
+        const [o, n] = tramo(r.a, r.a, pre); seg(o, n, '', r.s); pieza(pre, B, r.s);
+      }
+      if (r.l) {
+        const resp = misma ? pronunciar(txt, r.l) : null;
+        if (resp) { const [o, n] = tramo(r.a, r.b, resp); seg(o, n, '', r.s); }
+        else { const [o, n] = tramo(r.a, r.b, null); seg(o, n, r.l, r.s); }
+      } else { const [o, n] = tramo(r.a, r.b, null); seg(o, n, '', r.s); }
+      pieza(txt, r.l || B, r.s);
+      // Pausita después de lo tachado para que se oiga dónde termina.
+      const sig = runs[j + 1];
+      if (r.x && modoTa === 'avisa' && sig && !sig.x && !/[,.;:!?…]\s*$/.test(txt) && !/^\s*[,.;:!?…]/.test(t.slice(sig.a, sig.b))) {
+        const [o, n] = tramo(r.b, r.b, ','); seg(o, n, '', r.s); pieza(',', r.l || B, r.s);
+      }
+    });
+    if (d !== t) { L.dichos[k] = d; L.mapas[k] = mapa; }
+    if (segs.some(x => x[2] || x[3])) L.voz[k] = segs;
+    const pz = arreglarPiezas(piezas);
+    if (pz.length > 1 || (pz[0] && (pz[0][0] !== t || pz[0][1] !== B || pz[0][2]))) L.piezas[k] = pz;
   }
-  L.usadosVoz = [...new Set(Object.values(L.voz).flat().map(x => x.l))];
+  L.usadosVoz = [...new Set(Object.values(L.voz).flat().map(x => x[2]).filter(Boolean))];
+}
+// La voz de IA dice cada pieza por separado: los signos sueltos se pegan a la pieza anterior (para no perder el "?" del
+// final) y a las piezas de en medio sin puntuación se les pone una coma (si no, la voz les agrega un punto y baja el tono).
+function arreglarPiezas(ps) {
+  const r = [];
+  for (const p of ps) {
+    // Signos que abren (—, ¿, «…) van con la pieza siguiente; los que cierran (?, !, ., »…) con la anterior.
+    if (!/[\p{L}\p{N}]/u.test(p[0]) && !(r.length && /^[\s—―–«“"‹¿¡(\[]+$/.test(p[0]))) { if (r.length) r[r.length - 1][0] += p[0]; else r.push(p.slice()); continue; }
+    if (!/[\p{L}\p{N}]/u.test(p[0])) { r.push(p.slice()); continue; }
+    if (r.length && !/[\p{L}\p{N}]/u.test(r[r.length - 1][0])) { p[0] = r.pop()[0] + p[0]; }
+    r.push(p.slice());
+  }
+  for (let j = 0; j + 1 < r.length; j++) {
+    const abre = /[\s—―–«“"‹¿¡(\[]+$/.exec(r[j][0]);
+    if (abre && /[\p{L}\p{N}]/u.test(r[j][0].slice(0, abre.index))) { r[j + 1][0] = abre[0].trim() + r[j + 1][0]; r[j][0] = r[j][0].slice(0, abre.index); }
+    const s = r[j][0].replace(/\s+$/, '');
+    r[j][0] = /[,.;:!?…»”")\]]$/.test(s) ? s : s + ',';
+  }
+  return r.map(p => [p[0].trim(), p[1], p[2]]).filter(p => p[0]);
 }
 // Pasa una posición de lo que dijo la voz a la posición en el texto que se ve.
 function posicionVista(i, ini, len) {
@@ -557,7 +630,7 @@ async function cargarLibro(id) {
   const ultimo = Math.max(0, ors.length - 1);
   const caps = (t.capitulos || []).map(x => ({ t: x.t, n: x.n || 0, i: Math.min(primera[x.p] != null ? primera[x.p] : 0, ultimo) }))
     .filter((x, k, arr) => k === 0 || x.i !== arr[k - 1].i || x.t !== arr[k - 1].t);
-  L = { meta, par: t.parrafos, ors, primera, acum, total: c, caps, nb: Math.ceil(t.parrafos.length / BL), partes: {}, cuenta: {}, usados: [], dichos: {}, mapas: {}, voz: {}, usadosVoz: [] };
+  L = { meta, par: t.parrafos, ors, primera, acum, total: c, caps, nb: Math.ceil(t.parrafos.length / BL), partes: {}, cuenta: {}, usados: [], dichos: {}, mapas: {}, voz: {}, usadosVoz: [], tramos: {}, piezas: {} };
   if (A.mezcla) await Promise.all([cargarDiccionarios(), cargarPronunciacion()]);
   calcularPartes();
   let pos = meta.pos || { i: 0, t: 0 };
@@ -571,9 +644,9 @@ async function asegurarCargado() {
   const e = await Voz.estado().catch(() => ({}));
   if (e.sonando && e.libro !== L.meta.id) await Voz.pausar();
   await Voz.cargar({ libro: L.meta.id, oraciones: L.ors.map(o => o.t), titulo: L.meta.titulo, autor: L.meta.autor, portada: L.meta.portada || '', capitulos: L.caps.map(c => ({ t: c.t, i: c.i })),
-    partes: Object.keys(L.voz).map(k => ({ i: +k, s: L.voz[k].map(x => [x.o, x.n, x.l]) })),
+    partes: Object.keys(L.voz).map(k => ({ i: +k, s: L.voz[k] })),
     dichos: Object.keys(L.dichos).map(k => ({ i: +k, t: L.dichos[k] })),
-    partesIA: Object.keys(L.partes).map(k => ({ i: +k, s: L.partes[k].map(x => [x.o, x.n, x.l]) })),
+    piezasIA: Object.keys(L.piezas).map(k => ({ i: +k, p: L.piezas[k] })),
     idioma: idiomaLibro() });
   await Voz.config(configVoz());
   est.cargado = L.meta.id;
@@ -784,15 +857,15 @@ function htmlBloque(b) {
   return h + '</section>';
 }
 function htmlOracion(k) {
-  const t = L.ors[k].t, ps = L.partes[k];
-  if (!ps) return esc(t);
-  let h = '', pos = 0;
-  for (const x of ps) {
-    if (x.o < pos) continue;
-    h += esc(t.slice(pos, x.o)) + '<span class="ext" lang="' + x.l + '" data-l="' + x.l.toUpperCase() + '">' + esc(t.slice(x.o, x.o + x.n)) + '</span>';
-    pos = x.o + x.n;
-  }
-  return h + esc(t.slice(pos));
+  const t = L.ors[k].t, rs = L.tramos[k];
+  if (!rs) return esc(t);
+  return rs.map(r => {
+    let h = esc(t.slice(r.a, r.b));
+    if (r.x) h = '<s>' + h + '</s>';
+    if (r.s) h = '<span class="sus">' + h + '</span>';
+    if (r.l) h = '<span class="ext" lang="' + r.l + '" data-l="' + r.l.toUpperCase() + '">' + h + '</span>';
+    return h;
+  }).join('');
 }
 const bloqueDe = i => Math.floor((L.ors[i] ? L.ors[i].p : 0) / BL);
 function pintarAlrededor(i) {
@@ -1034,6 +1107,17 @@ function hojaVoz() {
     }
     return h + '<div class="lista">' + lista.map(v => filaVoz(v, vozPara(idi, A.genero))).join('') + '</div>';
   };
+  const expresion = () => {
+    const nS = L.nSusurros || 0, nT = L.nTachados || 0;
+    return '<div class="etq" style="margin-top:18px">Lectura con expresión</div>' +
+      '<button class="fila" data-a="susurro"><div class="txt"><b>Susurrar cuando el libro lo dice</b><span>' +
+      (A.susurro === false ? 'Apagado' : nS ? 'Encontré ' + nS + (nS === 1 ? ' oración susurrada' : ' oraciones susurradas') + ' en este libro' : 'No encontré susurros en este libro') +
+      '</span></div><span class="interruptor' + (A.susurro !== false ? ' on' : '') + '"><i></i></span></button>' +
+      '<p class="nota" style="margin-top:-6px">Si dice «—Ven —susurró Ana», ese diálogo se lee en susurro.' + (A.motor === 'ia' && ia.disponible ? '' : ' Con las voces del iPhone solo baja el volumen; el susurro de verdad es con la voz de IA.') + '</p>' +
+      '<div class="etq" style="margin-top:14px">Texto tachado</div>' + segmento([['avisa', 'Avisar'], ['omite', 'Saltarlo'], ['normal', 'Leer normal']], A.tachado || 'avisa', 'tachado') +
+      '<p class="nota" style="margin-top:-6px">' + ({ avisa: 'Antes de lo tachado la voz dice «tachado:», como los lectores de pantalla.', omite: 'Lo tachado no se lee, solo se ve.', normal: 'Lo tachado se lee como el resto.' }[A.tachado || 'avisa']) +
+      (nT ? ' Este libro tiene ' + nT + (nT === 1 ? ' oración' : ' oraciones') + ' con tachado.' : ' Este libro no tiene texto tachado (en PDF no lo puedo ver).') + '</p>';
+  };
   const pintar = () => {
     if (modo) {
       return '<button class="fila" data-a="modo" data-v="" style="margin-bottom:6px">' + ico('atras') + '<div class="txt"><b>Voz para palabras en ' + nombreIdioma(modo).toLowerCase() + '</b>' +
@@ -1053,7 +1137,7 @@ function hojaVoz() {
           '<button class="escuchar" data-a="ia-oir" data-v="' + sid + '" aria-label="Escuchar">' + ico('bocina') + '</button>' +
           '<div class="txt"><b>' + NOMBRES_IA[sid] + '</b><span>Voz de IA · sin internet</span></div>' +
           '<span class="insignia q3">IA</span><svg class="ico marca" viewBox="0 0 24 24">' + IC.check + '</svg></div>').join('') + '</div>' +
-        chipsIdioma + '<p class="nota">Las palabras o frases en inglés, francés u otro idioma las dice <b>esta misma voz</b> con el acento de ese idioma (se ven subrayadas).</p>';
+        chipsIdioma + '<p class="nota">Las palabras o frases en inglés, francés u otro idioma las dice <b>esta misma voz</b> con el acento de ese idioma (se ven subrayadas).</p>' + expresion();
     }
     let h = motorSeg + segmento([['f', 'Mujer'], ['m', 'Hombre']], A.genero, 'genero');
     h += '<div class="etq">Idioma del libro</div><div class="chips-lin">' + opciones.map(k => '<button data-a="idioma" data-v="' + k + '" aria-pressed="' + (k === idi) + '">' + nombreIdioma(k) + '</button>').join('') + '</div>';
@@ -1074,6 +1158,7 @@ function hojaVoz() {
       return '<button class="fila" data-a="modo" data-v="' + l + '"><div class="txt"><b>' + nombreIdioma(l) + '</b><span>' + (v ? esc(v.nombre) + ' · ' + esc(region(v.idioma)) : 'Sin voz instalada') + '</span></div>' +
         '<svg class="ico" viewBox="0 0 24 24" style="transform:rotate(180deg);opacity:.5">' + IC.atras + '</svg></button>';
     }).join('') + '</div>';
+    h += expresion();
     h += '<p class="nota">¿Suena muy robótica? En el iPhone ve a <b>Ajustes › Accesibilidad › Contenido leído › Voces</b>, elige el idioma y descarga una voz <b>Mejorada</b> o <b>Premium</b>. Se bajan una sola vez y después funcionan sin internet. Al regresar aquí ya te aparecen.</p>';
     return h;
   };
@@ -1111,6 +1196,12 @@ function hojaVoz() {
         await recargarMotor(); aplicar();
         setTimeout(() => h.poner(pintar()), 250);
       }
+      else if (a === 'susurro') {
+        A.susurro = A.susurro === false; guardarAj();
+        el.querySelector('.interruptor').classList.toggle('on', A.susurro);
+        await recargarMotor(); aplicar(); setTimeout(() => h.poner(pintar()), 250);
+      }
+      else if (a === 'tachado') { moverSegmento(el); A.tachado = el.dataset.v; guardarAj(); await recargarMotor(); aplicar(); setTimeout(() => h.poner(pintar()), 250); }
       else if (a === 'pronuncia') { moverSegmento(el); A.pronuncia = el.dataset.v; guardarAj(); await recargarMotor(); aplicar(); setTimeout(() => h.poner(pintar()), 250); }
       else if (a === 'oir') { const v = voces.find(x => x.id === el.dataset.v); if (v) Voz.probar({ voz: v.id, texto: muestra(v), vel: A.vel }); }
       else if (a === 'elegir') {

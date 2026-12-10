@@ -247,6 +247,11 @@ async function leerEpub(buf, nombre, avance) {
   // n = número de DocFragment que usa KOReader para este archivo (orden en el spine, desde 1)
   const spine = porNombre(opf, 'itemref').map((r, k) => manifiesto[r.getAttribute('idref')] && { ...manifiesto[r.getAttribute('idref')], n: k + 1 }).filter(x => x && /html|xml/.test(x.tipo));
 
+  let clases = new Set();
+  for (const m of Object.values(manifiesto)) {
+    if (!/css/.test(m.tipo)) continue;
+    try { clasesTachadas(await leer(m.href)).forEach(c => clases.add(c)); } catch (e) { /* CSS ilegible */ }
+  }
   const parrafos = [], inicioArchivo = {}, anclas = {};
   for (let k = 0; k < spine.length; k++) {
     const archivo = spine[k].href;
@@ -256,7 +261,10 @@ async function leerEpub(buf, nombre, avance) {
     const d = xml(txt);
     const body = d.body || porNombre(d, 'body')[0] || d.documentElement;
     const raizLang = corto(d.documentElement && (d.documentElement.getAttribute('xml:lang') || d.documentElement.getAttribute('lang'))) || corto(lengua);
-    extraer(body, parrafos, id => { anclas[archivo + '#' + id] = parrafos.length; }, raizLang, spine[k].n);
+    let clasesAqui = clases;
+    const estilos = porNombre(d, 'style').map(x => x.textContent).join('\n');
+    if (/line-through/i.test(estilos)) { clasesAqui = new Set(clases); clasesTachadas(estilos).forEach(c => clasesAqui.add(c)); }
+    extraer(body, parrafos, id => { anclas[archivo + '#' + id] = parrafos.length; }, raizLang, spine[k].n, clasesAqui);
     if (k % 2 === 0) { avance((k + 1) / spine.length * 0.85, 'Capítulo ' + (k + 1) + ' de ' + spine.length); await new Promise(r => setTimeout(r, 0)); }
   }
 
@@ -329,38 +337,58 @@ const idiomaDe = el => el.getAttribute && corto(el.getAttribute('xml:lang') || e
 
 // Las marcas \uE000xx\uE001 … \uE002 señalan texto en otro idioma; aquí se quitan y se guardan sus posiciones.
 function sacarMarcas(t) {
-  let out = '', abierto = null;
-  const l = [];
+  let out = '', abierto = null, tachado = null;
+  const l = [], ta = [];
   for (let k = 0; k < t.length; k++) {
     const c = t[k];
     if (c === '\uE000') { const f = t.indexOf('\uE001', k); abierto = { o: out.length, l: t.slice(k + 1, f) }; k = f; }
     else if (c === '\uE002') { if (abierto && out.length > abierto.o) l.push([abierto.o, out.length - abierto.o, abierto.l]); abierto = null; }
+    else if (c === '\uE003') { if (tachado == null) tachado = out.length; }
+    else if (c === '\uE004') { if (tachado != null && out.length > tachado) ta.push([tachado, out.length - tachado, 'x']); tachado = null; }
     else out += c;
   }
   const izq = out.length - out.replace(/^\s+/, '').length;
   out = out.trim();
-  const spans = l.map(([o, n, x]) => [o - izq, n, x]).map(([o, n, x]) => {
+  const ajustar = lista => lista.map(([o, n, x]) => [o - izq, n, x]).map(([o, n, x]) => {
     const a = Math.max(0, o), b = Math.min(out.length, o + n);
     let a2 = a, b2 = b;
     while (a2 < b2 && /\s/.test(out[a2])) a2++;
     while (b2 > a2 && /\s/.test(out[b2 - 1])) b2--;
     return [a2, b2 - a2, x];
   }).filter(x => x[1] > 0);
-  return { t: out, l: spans };
+  return { t: out, l: ajustar(l), ta: ajustar(ta).map(([o, n]) => [o, n]) };
 }
 
 // Cada párrafo guarda x = "n:ruta", la ruta del elemento dentro del <body> (div/p[5]), igual que la escribe KOReader.
-function extraer(raiz, parrafos, ancla, raizLang, fragmento) {
+// Tachado: <del>, <s>, <strike>, style="text-decoration: line-through" o una clase del CSS del libro que lo hace.
+function esTachado(n, clases) {
+  const tag = (n.localName || '').toLowerCase();
+  if (tag === 'del' || tag === 's' || tag === 'strike') return true;
+  const st = n.getAttribute && n.getAttribute('style');
+  if (st && /line-through/i.test(st)) return true;
+  const cl = n.getAttribute && n.getAttribute('class');
+  return !!(cl && clases && clases.size && cl.split(/\s+/).some(c => clases.has(c)));
+}
+function clasesTachadas(css) {
+  const r = new Set();
+  String(css || '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/([^{}]+)\{([^{}]*)\}/g, (_, sel, cuerpo) => {
+    if (!/text-decoration[^;]*line-through/i.test(cuerpo)) return;
+    sel.split(',').forEach(x => { const m = /\.([\w-]+)\s*$/.exec(x.trim()); if (m) r.add(m[1]); });
+  });
+  return r;
+}
+
+function extraer(raiz, parrafos, ancla, raizLang, fragmento, clases) {
   let buf = '', esTitulo = false, ruta = '', rutaBuf = null;
   const vaciar = () => {
     const limpio = limpiar(buf);
-    if (limpio.replace(/[\uE000-\uE002]|\uE000\w*\uE001/g, '').trim()) {
-      const { t, l } = /[\uE000\uE002]/.test(limpio) ? sacarMarcas(limpio) : { t: limpio, l: [] };
-      if (t) { const p = esTitulo ? { t, h: 1 } : { t }; if (l.length) p.l = l; if (fragmento) p.x = fragmento + ':' + (rutaBuf != null ? rutaBuf : ruta); parrafos.push(p); }
+    if (limpio.replace(/\uE000[^\uE001]*\uE001|[\uE000-\uE004]/g, '').trim()) {
+      const { t, l, ta } = /[\uE000-\uE004]/.test(limpio) ? sacarMarcas(limpio) : { t: limpio, l: [], ta: [] };
+      if (t) { const p = esTitulo ? { t, h: 1 } : { t }; if (l.length) p.l = l; if (ta.length) p.ta = ta; if (fragmento) p.x = fragmento + ':' + (rutaBuf != null ? rutaBuf : ruta); parrafos.push(p); }
     }
     buf = ''; esTitulo = false; rutaBuf = null;
   };
-  let otro = 0; // dentro de cuántos elementos en otro idioma vamos
+  let otro = 0, tach = 0; // dentro de cuántos elementos en otro idioma / tachados vamos
   const visitar = (nodo, enTitulo) => {
     const hijos = Array.from(nodo.childNodes);
     const total = {}, vistos = {};
@@ -379,20 +407,25 @@ function extraer(raiz, parrafos, ancla, raizLang, fragmento) {
       if (tag === 'br') { buf += ' '; continue; }
       const lg = idiomaDe(n);
       const marca = !otro && lg && raizLang && lg !== raizLang;
+      const raya = !tach && esTachado(n, clases);
       if (BLOQUE.has(tag)) {
         vaciar();
         if (id) ancla(id);
         const antes = ruta;
         ruta = ruta ? ruta + '/' + paso : paso;
         if (marca) { otro++; buf += '\uE000' + lg + '\uE001'; }
+        if (raya) { tach++; buf += '\uE003'; }
         visitar(n, enTitulo || /^h[1-6]$/.test(tag));
+        if (raya) { tach--; buf += '\uE004'; }
         if (marca) { otro--; buf += '\uE002'; }
         vaciar();
         ruta = antes;
       } else {
         if (id) { if (!buf.trim()) ancla(id); }
         if (marca) { otro++; buf += '\uE000' + lg + '\uE001'; }
+        if (raya) { tach++; buf += '\uE003'; }
         visitar(n, enTitulo);
+        if (raya) { tach--; buf += '\uE004'; }
         if (marca) { otro--; buf += '\uE002'; }
       }
     }
@@ -427,7 +460,9 @@ function leerTxt(buf, nombre) {
     const s = limpiar(b);
     if (!s) return;
     const titulo = /^(cap[íi]tulo|chapter|parte|part|libro|pr[óo]logo|ep[íi]logo|introducci[óo]n)\b/i.test(s) && s.length < 100;
-    parrafos.push(titulo ? { t: s, h: 1 } : { t: s });
+    const p = titulo ? { t: s, h: 1 } : { t: s };
+    if (/~~[^~]+~~/.test(s)) { const m = sacarMarcas(s.replace(/~~([^~]+)~~/g, '\uE003$1\uE004')); p.t = m.t; if (m.ta.length) p.ta = m.ta; }
+    parrafos.push(p);
   });
   return { tipo: 'txt', titulo: sinExt(nombre), autor: '', portada: '', parrafos, capitulos: [] };
 }

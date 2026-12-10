@@ -27,11 +27,11 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
     private var actual: AVSpeechUtterance?
     private var voz: AVSpeechSynthesisVoice?
     // Pedazos de oraciones en otro idioma: índice de la oración → (inicio, largo, idioma)
-    private var partes: [Int: [(o: Int, n: Int, l: String)]] = [:]
+    private var partes: [Int: [(o: Int, n: Int, l: String, s: Bool)]] = [:]
     private var otras: [String: AVSpeechSynthesisVoice] = [:]
     // Cómo se dice la oración cuando trae palabras en otro idioma reescritas para la voz del libro
     private var dichos: [Int: String] = [:]
-    private var segmentos: [(texto: String, o: Int, voz: AVSpeechSynthesisVoice?)] = []
+    private var segmentos: [(texto: String, o: Int, voz: AVSpeechSynthesisVoice?, susurro: Bool)] = []
     private var seg = 0
     private var desfase = 0
     private var vel: Float = 1
@@ -40,7 +40,7 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
     private(set) var motor = "iphone"
     private var vozIA = 0
     private var idiomaBase = "es"
-    private var partesIA: [Int: [(o: Int, n: Int, l: String)]] = [:]
+    private var piezasIA: [Int: [(texto: String, idioma: String, susurro: Bool)]] = [:]
     private let motorAudio = AVAudioEngine()
     private let nodo = AVAudioPlayerNode()
     private let nodoMuestra = AVAudioPlayerNode()
@@ -92,11 +92,11 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
     // MARK: - Libro
 
     func cargar(libro: String, oraciones: [String], titulo: String, autor: String, portada: String, capitulos: [(String, Int)],
-                partes: [Int: [(o: Int, n: Int, l: String)]], dichos: [Int: String],
-                partesIA: [Int: [(o: Int, n: Int, l: String)]], idioma: String) {
+                partes: [Int: [(o: Int, n: Int, l: String, s: Bool)]], dichos: [Int: String],
+                piezasIA: [Int: [(texto: String, idioma: String, susurro: Bool)]], idioma: String) {
         detenerHabla()
         detenerIA()
-        self.partesIA = partesIA
+        self.piezasIA = piezasIA
         self.idiomaBase = idioma
         sonando = false
         actual = nil
@@ -238,7 +238,7 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
     func probarIA(voz: Int, texto: String, idioma: String, vel v: Float) {
         activarAudio()
         VozIA.shared.cola.async { [weak self] in
-            guard let b = VozIA.shared.buffer(pedazos: [(texto: texto, idioma: idioma)], voz: voz, vel: v) else { return }
+            guard let b = VozIA.shared.buffer(pedazos: [(texto: texto, idioma: idioma, susurro: false)], voz: voz, vel: v) else { return }
             DispatchQueue.main.async {
                 guard let s = self else { return }
                 s.prepararAudio()
@@ -283,27 +283,11 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
         alimentar(tokenIA)
     }
 
-    /// Pedazos de la oración k con su idioma: la misma voz dice cada uno en su idioma.
-    private func pedazosIA(_ k: Int) -> [(texto: String, idioma: String)] {
-        let texto = oraciones[k]
-        let t = texto as NSString
-        guard let ps = partesIA[k], !ps.isEmpty else { return [(texto: texto, idioma: idiomaBase)] }
-        var r: [(texto: String, idioma: String)] = []
-        var pos = 0
-        func agregar(_ a: Int, _ b: Int, _ l: String) {
-            guard b > a else { return }
-            let pedazo = t.substring(with: NSRange(location: a, length: b - a))
-            if pedazo.rangeOfCharacter(from: .alphanumerics) != nil { r.append((texto: pedazo, idioma: l)) }
-        }
-        for p in ps.sorted(by: { $0.o < $1.o }) {
-            let a = max(p.o, pos), b = min(p.o + p.n, t.length)
-            if a >= b { continue }
-            agregar(pos, a, idiomaBase)
-            agregar(a, b, p.l)
-            pos = b
-        }
-        agregar(pos, t.length, idiomaBase)
-        return r.isEmpty ? [(texto: texto, idioma: idiomaBase)] : r
+    /// Pedazos de la oración k: cada uno con su idioma (la misma voz lo dice con ese acento) y si va susurrado.
+    /// Los arma la app (JS), que ya pega los signos sueltos y pone comas entre pedazos.
+    private func pedazosIA(_ k: Int) -> [(texto: String, idioma: String, susurro: Bool)] {
+        if let ps = piezasIA[k], !ps.isEmpty { return ps }
+        return [(texto: oraciones[k], idioma: idiomaBase, susurro: false)]
     }
 
     /// Mantiene hasta 2 oraciones listas por delante para que no haya silencios.
@@ -377,25 +361,29 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
     private func armarSegmentos() {
         let texto = dichos[i] ?? oraciones[i]
         let t = texto as NSString
-        var r: [(texto: String, o: Int, voz: AVSpeechSynthesisVoice?)] = []
-        func agregar(_ a: Int, _ b: Int, _ v: AVSpeechSynthesisVoice?) {
+        var r: [(texto: String, o: Int, voz: AVSpeechSynthesisVoice?, susurro: Bool)] = []
+        func agregar(_ a: Int, _ b: Int, _ v: AVSpeechSynthesisVoice?, _ s: Bool) {
             guard b > a else { return }
             let pedazo = t.substring(with: NSRange(location: a, length: b - a))
-            if pedazo.rangeOfCharacter(from: .alphanumerics) == nil { return }
-            r.append((texto: pedazo, o: a, voz: v))
+            if pedazo.rangeOfCharacter(from: .alphanumerics) == nil {
+                // Signos sueltos ("?", "!"): se pegan al pedazo anterior para no perder la entonación.
+                if var u = r.popLast() { u.texto += pedazo; r.append(u) }
+                return
+            }
+            r.append((texto: pedazo, o: a, voz: v, susurro: s))
         }
         if let ps = partes[i], !ps.isEmpty {
             var pos = 0
             for p in ps.sorted(by: { $0.o < $1.o }) {
                 let a = max(p.o, pos), b = min(p.o + p.n, t.length)
                 if a >= b { continue }
-                agregar(pos, a, voz)
-                agregar(a, b, otras[p.l] ?? voz)
+                agregar(pos, a, voz, false)
+                agregar(a, b, p.l.isEmpty ? voz : (otras[p.l] ?? voz), p.s)
                 pos = b
             }
-            agregar(pos, t.length, voz)
+            agregar(pos, t.length, voz, false)
         }
-        segmentos = r.isEmpty ? [(texto: texto, o: 0, voz: voz)] : r
+        segmentos = r.isEmpty ? [(texto: texto, o: 0, voz: voz, susurro: false)] : r
         seg = 0
     }
 
@@ -411,8 +399,10 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
         let s = segmentos[seg]
         let u = AVSpeechUtterance(string: s.texto)
         if let v = s.voz { u.voice = v }
-        u.rate = VozMotor.tasa(vel)
+        // Las voces del iPhone no saben susurrar: se acerca bajando volumen y un poco la velocidad.
+        u.rate = VozMotor.tasa(s.susurro ? vel * 0.92 : vel)
         u.pitchMultiplier = tono
+        if s.susurro { u.volume = 0.45 }
         u.postUtteranceDelay = seg == segmentos.count - 1 ? 0.02 : 0
         actual = u
         desfase = s.o

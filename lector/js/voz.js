@@ -58,9 +58,9 @@ function motorWeb() {
   // Parte la oración en pedazos: los que están en otro idioma los dice la voz de ese idioma.
   const armar = () => {
     const t = m.dichos[m.i] || m.ors[m.i], ps = m.partes[m.i], r = [];
-    const agregar = (a, b, voz) => { if (b > a && /[\p{L}\p{N}]/u.test(t.slice(a, b))) r.push({ t: t.slice(a, b), o: a, voz }); };
+    const agregar = (a, b, voz, s) => { if (b > a && /[\p{L}\p{N}]/u.test(t.slice(a, b))) r.push({ t: t.slice(a, b), o: a, voz, s }); };
     let pos = 0;
-    (ps || []).forEach(([o, n, l]) => { const a = Math.max(o, pos), b = Math.min(o + n, t.length); if (a >= b) return; agregar(pos, a, m.voz); agregar(a, b, m.otras[l] || m.voz); pos = b; });
+    (ps || []).forEach(([o, n, l, s]) => { const a = Math.max(o, pos), b = Math.min(o + n, t.length); if (a >= b) return; agregar(pos, a, m.voz); agregar(a, b, (l && m.otras[l]) || m.voz, s); pos = b; });
     agregar(pos, t.length, m.voz);
     m.segs = r.length ? r : [{ t, o: 0, voz: m.voz }]; m.seg = 0;
   };
@@ -68,7 +68,7 @@ function motorWeb() {
     const s = m.segs[m.seg], v = vozDe(s.voz);
     ss.cancel();
     const u = new SpeechSynthesisUtterance(s.t);
-    u.voice = v; u.lang = v.lang; u.rate = m.vel; u.pitch = m.tono;
+    u.voice = v; u.lang = v.lang; u.rate = s.s ? m.vel * 0.92 : m.vel; u.pitch = m.tono; if (s.s) u.volume = 0.45;
     u.onend = () => { if (u !== m.u) return; if (m.seg + 1 < m.segs.length) { m.seg++; decir(); } else siguiente(); };
     u.onboundary = e => { if (u === m.u && e.name === 'word') emitir('palabra', { i: m.i, ini: s.o + e.charIndex, len: e.charLength || ((/^\S+/.exec(s.t.slice(e.charIndex)) || [''])[0].length) }); };
     m.u = u;
@@ -99,7 +99,7 @@ function motorWeb() {
       if (ss.getVoices().length) listo();
       else { ss.onvoiceschanged = listo; setTimeout(listo, 1200); }
     }),
-    cargar: async d => { m.libro = d.libro; m.ors = d.oraciones; m.partes = {}; (d.partes || []).forEach(p => { m.partes[p.i] = p.s; }); m.dichos = {}; (d.dichos || []).forEach(p => { m.dichos[p.i] = p.t; }); m.i = Math.min(m.i, m.ors.length - 1); },
+    cargar: async d => { try { if (localStorage.getItem('milector.prueba-ia')) window.__milectorCarga = d; } catch (e) { /* sin almacenamiento */ } m.libro = d.libro; m.ors = d.oraciones; m.partes = {}; (d.partes || []).forEach(p => { m.partes[p.i] = p.s; }); m.dichos = {}; (d.dichos || []).forEach(p => { m.dichos[p.i] = p.t; }); m.i = Math.min(m.i, m.ors.length - 1); },
     reproducir: async desde => { if (desde != null) m.i = desde; m.sonando = true; emitir('estado', { sonando: true, i: m.i }); hablar(); },
     pausar: async () => pausar(),
     continuar: async () => { m.sonando = true; emitir('estado', { sonando: true, i: m.i }); hablar(); },

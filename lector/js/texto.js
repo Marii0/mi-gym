@@ -192,3 +192,75 @@ export function pronunciar(texto, l) {
   const r = texto.replace(/\p{L}+(?:['’]\p{L}+)*/gu, w => { const p = unaPalabra(w, l); if (p) { alguna = true; return p; } return w; });
   return alguna ? r : null;
 }
+
+// ---------------- Susurros ----------------
+// Busca diálogos que el libro dice que van en susurro: "—Ven —susurró Ana—. Nos oyen.", "'Come,' she whispered.",
+// « Viens », chuchota-t-elle. Regresa, por párrafo, los tramos de diálogo que se dicen susurrando.
+const SUSURRO = new RegExp([
+  // español
+  '(?<!\\p{L})(susurr|cuchiche|murmur|musit|bisbis)\\p{L}*', 'en voz (muy |más )?baja', 'en (un )?(susurro|murmullo|cuchicheo)', 'entre susurros',
+  'con (un )?hilo de voz', 'al oído', 'bajando la voz', 'en voz queda',
+  // inglés
+  '(?<!\\p{L})whisper\\p{L}*', 'under (his|her|their|my|your|its) breath', 'in a (low|hushed|soft|quiet) (voice|tone)', '(?<!\\p{L})hushed', 'sotto voce', 'lowering (his|her|their|my) voice',
+  // francés
+  '(?<!\\p{L})chuchot\\p{L}*', 'à voix basse', 'dans un (souffle|chuchotement)', 'tout bas', 'à l[\'’]oreille',
+].join('|'), 'iu');
+// Si antes del susurro ya hay otro verbo de habla ("dijo, y luego en voz baja"), el diálogo de antes no era susurrado.
+const OTRO_VERBO = /(?<!\p{L})(dijo|dije|gritó|grité|preguntó|respondió|contestó|exclamó|said|says|asked|shouted|replied|cried|dit|cria|demanda|répondit)(?!\p{L})[^.!?]*?\s(y|e|and|et|luego|then|puis|después|pero|but|mais)(?!\p{L})/iu;
+const RAYA = /[—―]/;
+const ABRE = { '«': '»', '“': '”', '"': '"', '‹': '›', '„': '“' };
+
+// Separa un párrafo en tramos de diálogo (h: true) y de narración.
+export function tramosDialogo(t) {
+  const r = [];
+  let modo = null, ini = 0, cierre = '', tipoRaya = false;
+  const empieza = t.replace(/^\s+/, '');
+  // Raya de diálogo: al inicio del párrafo o después de ":". Algunos libros usan "–" en lugar de "—".
+  const esRaya = (c, k) => RAYA.test(c) || (c === '–' && /^[–]/.test(empieza)) || (c === '-' && /^-\s?\p{Lu}/u.test(empieza) && /(^|\s)$/.test(t.slice(0, k)));
+  const cerrar = (fin, h) => { if (fin > ini) r.push({ a: ini, b: fin, h }); };
+  for (let k = 0; k < t.length; k++) {
+    const c = t[k];
+    if (modo === 'cita') { if (c === cierre) { cerrar(k, true); ini = k + 1; modo = null; } continue; }
+    if (modo === 'raya') {
+      if (esRaya(c, k)) { cerrar(k, true); ini = k + 1; modo = 'inciso'; }
+      continue;
+    }
+    if (modo === 'inciso') {
+      if (esRaya(c, k)) { cerrar(k, false); ini = k + 1; modo = 'raya'; continue; }
+    }
+    if (ABRE[c] && !(c === '"' && /\p{L}$/u.test(t.slice(0, k)))) { cerrar(k, false); ini = k + 1; modo = 'cita'; cierre = ABRE[c]; continue; }
+    if (modo !== 'inciso' && esRaya(c, k) && (!t.slice(0, k).trim() || /[:.]\s*$/.test(t.slice(0, k)))) { cerrar(k, false); ini = k + 1; modo = 'raya'; tipoRaya = true; }
+  }
+  cerrar(t.length, modo === 'raya' || modo === 'cita');
+  return r;
+}
+
+// Para cada párrafo: tramos [o, n] a susurrar. Si la narración termina en "susurró:" y el diálogo empieza en el
+// párrafo siguiente, también lo toma.
+export function susurros(parrafos) {
+  const r = {};
+  let pendiente = false;
+  parrafos.forEach((p, i) => {
+    const t = p.t || '';
+    const tr = tramosDialogo(t);
+    const marcar = j => { const x = tr[j]; if (x && x.h) (r[i] = r[i] || []).push([x.a, x.b - x.a]); };
+    if (pendiente) { const j = tr.findIndex(x => x.h); if (j >= 0 && !tr.slice(0, j).some(x => /\p{L}/u.test(t.slice(x.a, x.b)))) marcar(j); }
+    pendiente = false;
+    if (!SUSURRO.test(t)) return;
+    tr.forEach((x, j) => {
+      if (x.h) return;
+      const s = t.slice(x.a, x.b), m = SUSURRO.exec(s);
+      if (!m) return;
+      // El susurro es del diálogo de antes si no hay fin de oración entre el diálogo y el verbo, y del de después si no
+      // hay fin de oración entre el verbo y el diálogo.
+      const antes = s.slice(0, m.index), despues = s.slice(m.index);
+      if (!/[.!?…]\s/.test(antes) && !OTRO_VERBO.test(antes)) marcar(j - 1);
+      if (!/[.!?…]\s+\S/.test(despues.replace(/[.!?…]\s*$/, ''))) {
+        if (j + 1 < tr.length) marcar(j + 1);
+        else if (/:\s*$/.test(s)) pendiente = true;
+      }
+    });
+    if (r[i]) r[i] = r[i].filter((x, k, a) => a.findIndex(y => y[0] === x[0]) === k);
+  });
+  return r;
+}

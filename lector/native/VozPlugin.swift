@@ -33,19 +33,25 @@ public class VozPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    private func lista(_ x: Any?) -> [Int: [(o: Int, n: Int, l: String)]] {
-        var partes: [Int: [(o: Int, n: Int, l: String)]] = [:]
+    private func bandera(_ x: Any?) -> Bool {
+        if let b = x as? Bool { return b }
+        return (numero(x) ?? 0) != 0
+    }
+
+    /// Piezas para la voz de IA: [{i, p: [[texto, idioma, susurro]]}]
+    private func piezas(_ x: Any?) -> [Int: [(texto: String, idioma: String, susurro: Bool)]] {
+        var r: [Int: [(texto: String, idioma: String, susurro: Bool)]] = [:]
         for y in (x as? [Any] ?? []) {
             guard let d = y as? [String: Any], let k = numero(d["i"]) else { continue }
-            var l: [(o: Int, n: Int, l: String)] = []
-            for z in (d["s"] as? [Any] ?? []) {
-                if let a = z as? [Any], a.count >= 3, let po = numero(a[0]), let pn = numero(a[1]), let pl = a[2] as? String {
-                    l.append((o: Int(po), n: Int(pn), l: pl))
+            var l: [(texto: String, idioma: String, susurro: Bool)] = []
+            for z in (d["p"] as? [Any] ?? []) {
+                if let a = z as? [Any], a.count >= 2, let t = a[0] as? String, let id = a[1] as? String {
+                    l.append((texto: t, idioma: id, susurro: a.count >= 3 && bandera(a[2])))
                 }
             }
-            if !l.isEmpty { partes[Int(k)] = l }
+            if !l.isEmpty { r[Int(k)] = l }
         }
-        return partes
+        return r
     }
 
     private func numero(_ x: Any?) -> Double? {
@@ -70,13 +76,13 @@ public class VozPlugin: CAPPlugin, CAPBridgedPlugin {
         for c in (o["capitulos"] as? [Any] ?? []) {
             if let d = c as? [String: Any], let t = d["t"] as? String, let i = numero(d["i"]) { caps.append((t, Int(i))) }
         }
-        var partes: [Int: [(o: Int, n: Int, l: String)]] = [:]
+        var partes: [Int: [(o: Int, n: Int, l: String, s: Bool)]] = [:]
         for x in (o["partes"] as? [Any] ?? []) {
             guard let d = x as? [String: Any], let k = numero(d["i"]) else { continue }
-            var lista: [(o: Int, n: Int, l: String)] = []
+            var lista: [(o: Int, n: Int, l: String, s: Bool)] = []
             for y in (d["s"] as? [Any] ?? []) {
                 if let a = y as? [Any], a.count >= 3, let po = numero(a[0]), let pn = numero(a[1]), let pl = a[2] as? String {
-                    lista.append((o: Int(po), n: Int(pn), l: pl))
+                    lista.append((o: Int(po), n: Int(pn), l: pl, s: a.count >= 4 && bandera(a[3])))
                 }
             }
             if !lista.isEmpty { partes[Int(k)] = lista }
@@ -85,10 +91,10 @@ public class VozPlugin: CAPPlugin, CAPBridgedPlugin {
         for x in (o["dichos"] as? [Any] ?? []) {
             if let d = x as? [String: Any], let k = numero(d["i"]), let t = d["t"] as? String { dichos[Int(k)] = t }
         }
-        let partesIA = lista(o["partesIA"])
+        let piezasIA = piezas(o["piezasIA"])
         let idioma = o["idioma"] as? String ?? "es"
         DispatchQueue.main.async {
-            VozMotor.shared.cargar(libro: libro, oraciones: oraciones, titulo: titulo, autor: autor, portada: portada, capitulos: caps, partes: partes, dichos: dichos, partesIA: partesIA, idioma: idioma)
+            VozMotor.shared.cargar(libro: libro, oraciones: oraciones, titulo: titulo, autor: autor, portada: portada, capitulos: caps, partes: partes, dichos: dichos, piezasIA: piezasIA, idioma: idioma)
             call.resolve(["i": VozMotor.shared.i])
         }
     }
