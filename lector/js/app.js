@@ -1,11 +1,11 @@
 // Mi Lector: biblioteca, lector con resaltado y reproductor.
 import * as DB from './db.js';
 import { importar } from './importar.js';
-import { dividir, detectar, cargarDiccionarios, IDIOMAS_DETECTABLES, cargarPronunciacion, pronunciar, susurros } from './texto.js';
+import { dividir, detectar, cargarDiccionarios, IDIOMAS_DETECTABLES, cargarPronunciacion, pronunciar } from './texto.js';
 import { Voz } from './voz.js';
 import { Sync, SERVIDOR_KOREADER } from './kosync.js';
 
-const VERSION = '1.7.0';
+const VERSION = '1.7.1';
 const LPS = 14.5;          // letras por segundo a velocidad 1× (para estimar tiempos)
 const BL = 40;             // párrafos por bloque al pintar el texto
 
@@ -41,7 +41,7 @@ const LLENOS = new Set(['play', 'pausa', 'puntos']);
 const ico = (n, cls = '') => '<svg class="ico ' + (LLENOS.has(n) ? 'lleno ' : '') + cls + '" viewBox="0 0 24 24" aria-hidden="true">' + IC[n] + '</svg>';
 
 // ---------- Ajustes ----------
-const DEF = { genero: 'f', voces: {}, vel: 1, tono: 1, letra: 20, fuente: 'serif', tema: 'oscuro', inter: 1.62, mezcla: true, pronuncia: 'misma', motor: 'ia', vozIA: null, susurro: true, tachado: 'avisa' };
+const DEF = { genero: 'f', voces: {}, vel: 1, tono: 1, letra: 20, fuente: 'serif', tema: 'oscuro', inter: 1.62, mezcla: true, pronuncia: 'misma', motor: 'ia', vozIA: null, tachado: 'avisa' };
 let A = (() => { try { return Object.assign({}, DEF, JSON.parse(localStorage.getItem('milector.ajustes')) || {}); } catch (e) { return { ...DEF }; } })();
 const guardarAj = () => { try { localStorage.setItem('milector.ajustes', JSON.stringify(A)); } catch (e) { /* lleno */ } };
 
@@ -146,11 +146,10 @@ function calcularPartes() {
     }
     return r;
   };
-  if (!L.susPar) L.susPar = susurros(L.par);
-  const sus = A.susurro !== false ? porOracion(L.susPar) : {};
+  const sus = {};   // (los susurros se quitaron: no se entendían)
   const taPar = {}; L.par.forEach((p, i) => { if (p.ta) taPar[i] = p.ta; });
   const tach = porOracion(taPar);
-  L.nSusurros = Object.keys(sus).length; L.nTachados = Object.keys(tach).length;
+  L.nTachados = Object.keys(tach).length;
   // Cada oración con algo especial se parte en tramos con: idioma (l), susurro (s) y tachado (x).
   L.tramos = {}; L.dichos = {}; L.mapas = {}; L.voz = {}; L.piezas = {};
   const misma = A.pronuncia === 'misma' && B === 'es';
@@ -219,6 +218,9 @@ function arreglarPiezas(ps) {
     r.push(p.slice());
   }
   for (let j = 0; j + 1 < r.length; j++) {
+    // "?" o "!" al inicio de la pieza siguiente cierran esta pieza (p. ej. "The Lord of the Rings" + "? —preguntó").
+    const cierra = /^[\s?!.,;:…»”"')\]]+/.exec(r[j + 1][0]);
+    if (cierra && /[\p{L}\p{N}]/u.test(r[j + 1][0].slice(cierra[0].length))) { r[j][0] = r[j][0].replace(/\s+$/, '') + cierra[0].trim(); r[j + 1][0] = r[j + 1][0].slice(cierra[0].length); }
     const abre = /[\s—―–«“"‹¿¡(\[]+$/.exec(r[j][0]);
     if (abre && /[\p{L}\p{N}]/u.test(r[j][0].slice(0, abre.index))) { r[j + 1][0] = abre[0].trim() + r[j + 1][0]; r[j][0] = r[j][0].slice(0, abre.index); }
     const s = r[j][0].replace(/\s+$/, '');
@@ -1108,13 +1110,8 @@ function hojaVoz() {
     return h + '<div class="lista">' + lista.map(v => filaVoz(v, vozPara(idi, A.genero))).join('') + '</div>';
   };
   const expresion = () => {
-    const nS = L.nSusurros || 0, nT = L.nTachados || 0;
-    return '<div class="etq" style="margin-top:18px">Lectura con expresión</div>' +
-      '<button class="fila" data-a="susurro"><div class="txt"><b>Susurrar cuando el libro lo dice</b><span>' +
-      (A.susurro === false ? 'Apagado' : nS ? 'Encontré ' + nS + (nS === 1 ? ' oración susurrada' : ' oraciones susurradas') + ' en este libro' : 'No encontré susurros en este libro') +
-      '</span></div><span class="interruptor' + (A.susurro !== false ? ' on' : '') + '"><i></i></span></button>' +
-      '<p class="nota" style="margin-top:-6px">Si dice «—Ven —susurró Ana», ese diálogo se lee en susurro.' + (A.motor === 'ia' && ia.disponible ? '' : ' Con las voces del iPhone solo baja el volumen; el susurro de verdad es con la voz de IA.') + '</p>' +
-      '<div class="etq" style="margin-top:14px">Texto tachado</div>' + segmento([['avisa', 'Avisar'], ['omite', 'Saltarlo'], ['normal', 'Leer normal']], A.tachado || 'avisa', 'tachado') +
+    const nT = L.nTachados || 0;
+    return '<div class="etq" style="margin-top:18px">Texto tachado</div>' + segmento([['avisa', 'Avisar'], ['omite', 'Saltarlo'], ['normal', 'Leer normal']], A.tachado || 'avisa', 'tachado') +
       '<p class="nota" style="margin-top:-6px">' + ({ avisa: 'Antes de lo tachado la voz dice «tachado:», como los lectores de pantalla.', omite: 'Lo tachado no se lee, solo se ve.', normal: 'Lo tachado se lee como el resto.' }[A.tachado || 'avisa']) +
       (nT ? ' Este libro tiene ' + nT + (nT === 1 ? ' oración' : ' oraciones') + ' con tachado.' : ' Este libro no tiene texto tachado (en PDF no lo puedo ver).') + '</p>';
   };
@@ -1195,11 +1192,6 @@ function hojaVoz() {
         if (A.mezcla) await Promise.all([cargarDiccionarios(), cargarPronunciacion()]);
         await recargarMotor(); aplicar();
         setTimeout(() => h.poner(pintar()), 250);
-      }
-      else if (a === 'susurro') {
-        A.susurro = A.susurro === false; guardarAj();
-        el.querySelector('.interruptor').classList.toggle('on', A.susurro);
-        await recargarMotor(); aplicar(); setTimeout(() => h.poner(pintar()), 250);
       }
       else if (a === 'tachado') { moverSegmento(el); A.tachado = el.dataset.v; guardarAj(); await recargarMotor(); aplicar(); setTimeout(() => h.poner(pintar()), 250); }
       else if (a === 'pronuncia') { moverSegmento(el); A.pronuncia = el.dataset.v; guardarAj(); await recargarMotor(); aplicar(); setTimeout(() => h.poner(pintar()), 250); }
