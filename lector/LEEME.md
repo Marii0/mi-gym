@@ -24,6 +24,16 @@ Usa la función **Sincronización de progreso** que ya viene en KOReader y su se
 
 Al abrir un libro, si en el Kindle vas en otra parte, la app te pregunta si quieres saltar ahí. Al pausar, cerrar el libro o salir de la app, guarda tu avance para que el Kindle lo encuentre. También está **Sincronizar con el Kindle** en el menú ⋯ de cada libro.
 
+### Servidor propio (cuando el de KOReader está caído)
+
+El servidor gratuito de KOReader se cae seguido. `servidor/` trae uno propio que habla igual (`sincro.py`, solo Python y SQLite) más Caddy para el HTTPS con un certificado gratuito de Let's Encrypt. Se instala en la máquina de Google Cloud pegando esto en **Cloud Shell** (botón `>_` de console.cloud.google.com):
+
+```
+curl -fsSL https://raw.githubusercontent.com/Marii0/mi-gym/main/lector/servidor/instalar.sh | bash
+```
+
+Al final imprime la dirección (`https://IP-con-guiones.sslip.io` o con `:7443` si la VPN ya usa el 443). Esa dirección va en Mi Lector (Ajustes › Kindle · KOReader › Servidor) y en KOReader (Sincronización de progreso › Servidor de sincronización personalizado). Si la IP de la máquina cambia, hay que volver a correr el comando y poner la dirección nueva.
+
 Cómo se reconoce el libro: igual que KOReader, con el MD5 de pedazos del archivo (`js/md5.js`). La posición va como número de página en los PDF y como *xpointer* en los EPUB (`/body/DocFragment[3]/body/div/p[5]`); si no se puede ubicar exacto, se usa el porcentaje. Los TXT no se sincronizan. Los libros agregados antes de la versión 1.3 hay que volverlos a agregar.
 
 ## Voces más naturales
