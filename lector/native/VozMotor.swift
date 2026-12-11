@@ -48,6 +48,8 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
     private var enIA = false
     private var tokenIA = 0
     private var siguienteIA = 0
+    /// Oración con la que se empezó a leer: se parte en dos para que el primer pedazo suene más rápido.
+    private var inicioIA = -1
     private var pendientesIA = 0
     private var pausadoIA = false
     private var reloj: Timer?
@@ -167,6 +169,8 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
     func continuar() {
         guard !oraciones.isEmpty else { return }
         if enIA && pausadoIA {
+            // Si iOS detuvo el motor de audio durante la pausa, lo que estaba listo se perdió: se vuelve a empezar.
+            if !motorAudio.isRunning { pausadoIA = false; reproducir(desde: nil); return }
             activarAudio()
             configurarComandos()
             prepararAudio()
@@ -277,6 +281,7 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
         detenerIA()
         prepararAudio()
         siguienteIA = i
+        inicioIA = i
         nodo.play()
         aviso?("oracion", ["i": i])
         actualizarPantallaBloqueo()
@@ -297,21 +302,54 @@ final class VozMotor: NSObject, AVSpeechSynthesizerDelegate {
         siguienteIA += 1
         pendientesIA += 1
         let pedazos = pedazosIA(k), voz = vozIA, v = vel
+        // La primera oración al darle play se genera en dos partes: la primera (corta) empieza a sonar mientras se hace el resto.
+        let partes = k == inicioIA ? VozMotor.partirInicio(pedazos) : nil
         VozIA.shared.cola.async { [weak self] in
-            let b = VozIA.shared.buffer(pedazos: pedazos, voz: voz, vel: v)
-            DispatchQueue.main.async {
-                guard let s = self, t == s.tokenIA else { return }
-                if let b = b {
-                    s.nodo.scheduleBuffer(b, completionCallbackType: .dataPlayedBack) { _ in
-                        DispatchQueue.main.async { self?.terminoIA(k, t) }
+            func entregar(_ b: AVAudioPCMBuffer?, ultimo: Bool) {
+                DispatchQueue.main.async {
+                    guard let s = self, t == s.tokenIA else { return }
+                    if let b = b {
+                        if ultimo {
+                            s.nodo.scheduleBuffer(b, completionCallbackType: .dataPlayedBack) { _ in
+                                DispatchQueue.main.async { self?.terminoIA(k, t) }
+                            }
+                        } else {
+                            s.nodo.scheduleBuffer(b, completionHandler: nil)
+                        }
+                        if s.sonando && !s.pausadoIA && !s.nodo.isPlaying { s.nodo.play() }
+                    } else if ultimo {
+                        s.terminoIA(k, t)
                     }
-                    if s.sonando && !s.pausadoIA && !s.nodo.isPlaying { s.nodo.play() }
-                } else {
-                    s.terminoIA(k, t)
+                    if ultimo { s.alimentar(t) }
                 }
-                s.alimentar(t)
+            }
+            if let pp = partes {
+                entregar(VozIA.shared.buffer(pedazos: pp.0, voz: voz, vel: v), ultimo: false)
+                entregar(VozIA.shared.buffer(pedazos: pp.1, voz: voz, vel: v), ultimo: true)
+            } else {
+                entregar(VozIA.shared.buffer(pedazos: pedazos, voz: voz, vel: v), ultimo: true)
             }
         }
+    }
+
+    typealias Pedazo = (texto: String, idioma: String, susurro: Bool)
+    /// Corta lo primero de la oración en una coma (o en el primer pedazo de otro idioma) si es larga.
+    static func partirInicio(_ ps: [Pedazo]) -> ([Pedazo], [Pedazo])? {
+        if ps.count > 1 { return ([ps[0]], Array(ps[1...])) }
+        guard let p = ps.first else { return nil }
+        let t = p.texto as NSString
+        if t.length < 90 { return nil }
+        guard let re = try? NSRegularExpression(pattern: "[,;:—–](?=\\s)") else { return nil }
+        let fin = min(t.length, 160)
+        guard fin > 20 else { return nil }
+        for m in re.matches(in: p.texto, range: NSRange(location: 20, length: fin - 20)) {
+            let corte = m.range.location + 1
+            let a = t.substring(to: corte).trimmingCharacters(in: .whitespaces)
+            let b = t.substring(from: corte).trimmingCharacters(in: .whitespaces)
+            if a.isEmpty || b.isEmpty { return nil }
+            return ([(texto: a, idioma: p.idioma, susurro: p.susurro)], [(texto: b, idioma: p.idioma, susurro: p.susurro)])
+        }
+        return nil
     }
 
     private func terminoIA(_ k: Int, _ t: Int) {

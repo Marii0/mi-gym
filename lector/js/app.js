@@ -1,11 +1,11 @@
 // Mi Lector: biblioteca, lector con resaltado y reproductor.
 import * as DB from './db.js';
 import { importar } from './importar.js';
-import { dividir, detectar, cargarDiccionarios, IDIOMAS_DETECTABLES, cargarPronunciacion, pronunciar } from './texto.js';
+import { dividir, detectar, cargarDiccionarios, IDIOMAS_DETECTABLES, cargarPronunciacion, pronunciar, romanos } from './texto.js';
 import { Voz } from './voz.js';
 import { Sync, SERVIDOR_KOREADER } from './kosync.js';
 
-const VERSION = '1.7.6';
+const VERSION = '1.8.0';
 const LPS = 14.5;          // letras por segundo a velocidad 1× (para estimar tiempos)
 const BL = 40;             // párrafos por bloque al pintar el texto
 
@@ -155,7 +155,10 @@ function calcularPartes() {
   const misma = A.pronuncia === 'misma' && B === 'es';
   const modoTa = A.tachado || 'avisa';
   const aviso = AVISO_TACHADO[B] || AVISO_TACHADO.es;
-  const ks = new Set([...Object.keys(partes), ...Object.keys(sus), ...Object.keys(tach)]);
+  // Números romanos ("Apple II", "siglo XIX") se dicen con palabras
+  const conRomanos = [];
+  L.ors.forEach((o, k) => { if (/[IVXLCDM]/.test(o.t) && romanos(o.t, B).length) conRomanos.push(k); });
+  const ks = new Set([...Object.keys(partes), ...Object.keys(sus), ...Object.keys(tach), ...conRomanos.map(String)]);
   for (const kk of ks) {
     const k = +kk, t = L.ors[k].t;
     const cortes = new Set([0, t.length]);
@@ -180,6 +183,19 @@ function calcularPartes() {
     const tramo = (a, b, dicho) => { const d0 = d.length; d += dicho != null ? dicho : t.slice(a, b); mapa.push([d0, d.length - d0, a, b - a, dicho != null ? 1 : 0]); return [d0, d.length - d0]; };
     const seg = (o, n, l, s) => { const u = segs[segs.length - 1]; if (u && u[2] === l && u[3] === s && u[0] + u[1] === o) u[1] += n; else if (n > 0) segs.push([o, n, l, s]); };
     const pieza = (txt, l, s) => { const u = piezas[piezas.length - 1]; if (u && u[1] === l && u[2] === s) u[0] += txt; else if (txt) piezas.push([txt, l, s]); };
+    // Texto de [a, b) con los números romanos cambiados por palabras del idioma l; si emitir, también arma lo de la voz del iPhone.
+    const hablar = (a, b, l, segL, sv, emitir) => {
+      let p = a, h = '';
+      const parte = (x, y, dicho) => { h += dicho != null ? dicho : t.slice(x, y); if (emitir) { const [o, n] = tramo(x, y, dicho); seg(o, n, segL, sv); } };
+      for (const x of romanos(t, l)) {
+        if (x.o < a || x.o + x.n > b) continue;
+        if (x.o > p) parte(p, x.o, null);
+        parte(x.o, x.o + x.n, x.d);
+        p = x.o + x.n;
+      }
+      if (b > p) parte(p, b, null);
+      return h;
+    };
     runs.forEach((r, j) => {
       const txt = t.slice(r.a, r.b);
       if (r.x && modoTa === 'omite') { tramo(r.a, r.b, ''); return; }
@@ -189,10 +205,9 @@ function calcularPartes() {
       }
       if (r.l) {
         const resp = misma ? pronunciar(txt, r.l) : null;
-        if (resp) { const [o, n] = tramo(r.a, r.b, resp); seg(o, n, '', r.s); }
-        else { const [o, n] = tramo(r.a, r.b, null); seg(o, n, r.l, r.s); }
-      } else { const [o, n] = tramo(r.a, r.b, null); seg(o, n, '', r.s); }
-      pieza(txt, r.l || B, r.s);
+        if (resp) { const conPalabras = hablar(r.a, r.b, r.l, r.l, r.s, false); const [o, n] = tramo(r.a, r.b, conPalabras !== txt ? pronunciar(conPalabras, r.l) || resp : resp); seg(o, n, '', r.s); pieza(conPalabras, r.l, r.s); }
+        else pieza(hablar(r.a, r.b, r.l, r.l, r.s, true), r.l, r.s);
+      } else pieza(hablar(r.a, r.b, B, '', r.s, true), B, r.s);
       // Pausita después de lo tachado para que se oiga dónde termina.
       const sig = runs[j + 1];
       if (r.x && modoTa === 'avisa' && sig && !sig.x && !/[,.;:!?…]\s*$/.test(txt) && !/^\s*[,.;:!?…]/.test(t.slice(sig.a, sig.b))) {
@@ -201,6 +216,7 @@ function calcularPartes() {
     });
     if (d !== t) { L.dichos[k] = d; L.mapas[k] = mapa; }
     if (segs.some(x => x[2] || x[3])) L.voz[k] = segs;
+    if (runs.length === 1 && !runs[0].l && !runs[0].s && !runs[0].x) delete L.tramos[k];   // solo romanos: se pinta normal
     const pz = arreglarPiezas(piezas);
     if (pz.length > 1 || (pz[0] && (pz[0][0] !== t || pz[0][1] !== B || pz[0][2]))) L.piezas[k] = pz;
   }
@@ -698,13 +714,26 @@ async function asegurarCargado() {
   est.cargado = L.meta.id;
 }
 
+let ocupado = false;
 async function alternar() {
-  if (!L) return;
-  if (est.sonando) { est.sonando = false; pintarPlay(); await Voz.pausar(); return; }
-  await asegurarCargado();
-  est.sonando = true; seguir = true; pintarPlay();
-  if (vista === 'lector') { marcar(est.i); }
-  await Voz.reproducir(est.i);
+  if (!L || ocupado) return;
+  ocupado = true;
+  try {
+    if (est.sonando) { est.sonando = false; pintarPlay(); await Voz.pausar(); }
+    else {
+      const yaCargado = est.cargado === L.meta.id;
+      await asegurarCargado();
+      est.sonando = true; seguir = true; pintarPlay();
+      if (vista === 'lector') { marcar(est.i); }
+      // Si ya estaba cargado y en pausa, continúa al instante (el audio ya está hecho); si no, empieza en est.i.
+      if (yaCargado) await Voz.continuar(); else await Voz.reproducir(est.i);
+    }
+  } catch (e) { console.error(e); }
+  finally {
+    ocupado = false;
+    // Lo que diga el motor manda: así el botón nunca se queda al revés.
+    try { const e = await Voz.estado(); if (e && e.libro === L.meta.id) { est.sonando = !!e.sonando; pintarPlay(); } } catch (e) { /* sin estado */ }
+  }
 }
 
 async function irA(i, sonar) {

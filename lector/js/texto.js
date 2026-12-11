@@ -193,3 +193,88 @@ export function pronunciar(texto, l) {
   return alguna ? r : null;
 }
 
+
+// ---------------- Números romanos ----------------
+// "Apple II", "siglo XIX", "Chapter IV", "Enrique VIII": la voz los leía letra por letra. Se cambian por palabras.
+const UNI = {
+  es: ['', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez', 'once', 'doce', 'trece', 'catorce', 'quince', 'dieciséis', 'diecisiete', 'dieciocho', 'diecinueve',
+    'veinte', 'veintiuno', 'veintidós', 'veintitrés', 'veinticuatro', 'veinticinco', 'veintiséis', 'veintisiete', 'veintiocho', 'veintinueve'],
+  en: ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'],
+  fr: ['', 'un', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf', 'dix', 'onze', 'douze', 'treize', 'quatorze', 'quinze', 'seize', 'dix-sept', 'dix-huit', 'dix-neuf'],
+};
+const DEC = {
+  es: ['', '', '', 'treinta', 'cuarenta', 'cincuenta', 'sesenta', 'setenta', 'ochenta', 'noventa'],
+  en: ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'],
+  fr: ['', '', 'vingt', 'trente', 'quarante', 'cinquante', 'soixante', 'soixante', 'quatre-vingt', 'quatre-vingt'],
+};
+const CEN_ES = ['', 'ciento', 'doscientos', 'trescientos', 'cuatrocientos', 'quinientos', 'seiscientos', 'setecientos', 'ochocientos', 'novecientos'];
+function menosDeCien(n, l) {
+  const u = UNI[l];
+  if (l === 'es') return n < 30 ? u[n] : DEC.es[Math.floor(n / 10)] + (n % 10 ? ' y ' + u[n % 10] : '');
+  if (n < 20) return u[n];
+  const d = Math.floor(n / 10), r = n % 10;
+  if (l === 'en') return DEC.en[d] + (r ? '-' + u[r] : '');
+  if (d === 7 || d === 9) return DEC.fr[d] + (d === 7 && r === 1 ? ' et ' : '-') + u[10 + r];
+  if (d === 8) return r ? 'quatre-vingt-' + u[r] : 'quatre-vingts';
+  return DEC.fr[d] + (r === 1 ? ' et un' : r ? '-' + u[r] : '');
+}
+export function numeroEnPalabras(n, l = 'es') {
+  if (!UNI[l]) l = 'es';
+  if (n <= 0 || n > 3999) return String(n);
+  const mil = Math.floor(n / 1000), cen = Math.floor(n % 1000 / 100), resto = n % 100;
+  const p = [];
+  if (mil) p.push(l === 'es' ? (mil === 1 ? 'mil' : UNI.es[mil] + ' mil') : l === 'en' ? UNI.en[mil] + ' thousand' : (mil === 1 ? 'mille' : UNI.fr[mil] + ' mille'));
+  if (cen) {
+    if (l === 'es') p.push(cen === 1 && !resto ? 'cien' : CEN_ES[cen]);
+    else if (l === 'en') p.push(UNI.en[cen] + ' hundred' + (resto ? ' and' : ''));
+    else p.push(cen === 1 ? 'cent' : UNI.fr[cen] + (resto ? ' cent' : ' cents'));
+  }
+  if (resto) p.push(menosDeCien(resto, l));
+  return p.join(' ');
+}
+const ORD = {
+  es: ['', 'primero', 'segundo', 'tercero', 'cuarto', 'quinto', 'sexto', 'séptimo', 'octavo', 'noveno', 'décimo'],
+  en: ['', 'the first', 'the second', 'the third', 'the fourth', 'the fifth', 'the sixth', 'the seventh', 'the eighth', 'the ninth', 'the tenth', 'the eleventh', 'the twelfth', 'the thirteenth',
+    'the fourteenth', 'the fifteenth', 'the sixteenth'],
+  fr: ['', 'premier'],
+};
+function deRomano(s) {
+  const V = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 };
+  let n = 0;
+  for (let k = 0; k < s.length; k++) { const a = V[s[k]], b = V[s[k + 1]] || 0; n += a < b ? -a : a; }
+  return n;
+}
+// (sin lookbehind: Safari de iOS viejos no lo entiende)
+const ROMANO = /(^|[^\p{L}\p{N}'’-])(?=[IVXLCDM])(M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3}))(?![\p{L}\p{N}'’-])/gu;
+// Palabras antes del número que dejan claro que es un número: "siglo XX", "Chapter IV", "World War I"
+const CLAVE = /(?:^|\s)(siglos?|cap[ií]tulos?|chapters?|partes?|parts?|tomos?|vol[úu]menes|vol(?:umen|ume)?\.?|libros?|books?|actos?|acts?|fases?|phases?|niveles?|levels?|war|guerra|mundial|section|secci[óo]n|lecci[óo]n|lesson|apartado|t[ií]tulo|title|art[íi]culo|article|anexo|appendix|ap[ée]ndice|grado|clase|class|tipo|type|era|siècle|chapitre|partie|livre|tome)\s*$/iu;
+// Reyes, papas, etc.: en español e inglés se dicen como ordinal ("Felipe segundo", "Henry the Eighth")
+const NOMBRES_REALES = /(?:^|\s)(Felipe|Carlos|Alfonso|Fernando|Isabel|Juan|Pablo|P[ií]o|Benedicto|Le[óo]n|Luis|Enrique|Jorge|Eduardo|Guillermo|Ricardo|Jaime|Pedro|Napole[óo]n|Gregorio|Clemente|Inocencio|Urbano|Alejandro|Henry|Elizabeth|George|Louis|Charles|Edward|James|William|Richard|John|Pius|Benedict|Leo|Gregory|Paul|Philip|Mary|Anne|Victoria|Henri|Napoléon|Frederick|Federico|Catalina|Catherine|Peter|Ivan|Iván|Nicol[aá]s|Nicholas)\s+$/u;
+const NO_ROMANOS = new Set(['CD', 'DC', 'CV', 'CC', 'CL', 'DL', 'LV', 'MD', 'MC', 'MM', 'DM', 'MI', 'LI', 'CI', 'DI', 'DIX', 'MIX', 'MIL', 'CM', 'LX', 'XL', 'XXX', 'MCM']);
+export function romanos(t, idioma = 'es') {
+  if (!/[IVXLCDM]/.test(t)) return [];
+  const r = [];
+  const todoMayus = !/\p{Ll}/u.test(t);
+  ROMANO.lastIndex = 0;
+  let m;
+  while ((m = ROMANO.exec(t))) {
+    const s = m[2], ini = m.index + m[1].length;
+    if (!s) { ROMANO.lastIndex = ini + 1; continue; }
+    if (NO_ROMANOS.has(s)) continue;
+    const antes = t.slice(0, ini), solo = !t.replace(s, '').replace(/[\s.,:;()\-–—]/g, '');
+    const clave = CLAVE.test(antes);
+    const prev = /(\p{L}+)\s+$/u.exec(antes);
+    const nombre = prev && /^\p{Lu}/u.test(prev[1]) && !todoMayus;
+    if (s.length === 1) { if (!clave && !solo && !(nombre && NOMBRES_REALES.test(antes))) continue; }
+    else if (!clave && !solo && !nombre) continue;
+    if (todoMayus && !clave && !solo) continue;
+    const n = deRomano(s);
+    if (!n) continue;
+    let d;
+    if (NOMBRES_REALES.test(antes) && !clave) d = idioma === 'en' ? ORD.en[n] : idioma === 'es' ? ORD.es[n] : (n === 1 ? 'premier' : null);
+    if (!d) d = numeroEnPalabras(n, idioma === 'en' || idioma === 'fr' ? idioma : 'es');
+    r.push({ o: ini, n: s.length, d });
+    ROMANO.lastIndex = ini + s.length;
+  }
+  return r;
+}
