@@ -42,6 +42,14 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "1.8.0",
+          "date": "2026-12-10",
+          "localizedDescription": "Play al instante después de pausar, la primera frase suena más rápido, el botón ya no se queda al revés y los números romanos (Apple II, siglo XIX) se leen bien.",
+          "downloadURL": "https://github.com/Marii0/mi-gym/releases/download/lector/MiLector.ipa",
+          "size": 13634707,
+          "minOSVersion": "14.0"
+        },
+        {
           "version": "1.7.6",
           "date": "2026-12-09",
           "localizedDescription": "Si en el Kindle vas más adelante, al abrir el libro siempre te ofrece ir ahí.",
